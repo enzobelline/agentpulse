@@ -337,9 +337,13 @@ enum WindowControl {
         let current = window.frame
         guard !current.isNull, let visible = visibleScreenRect(for: current) else { return }
         let target = position.rect(in: visible, windowFrame: current)
-        recordAction(previous: [(window, current)], applied: [(window, target)])
         window.unminimizeIfNeeded()
         window.setFrame(target)
+        // Record the frame the window actually ended up with, not the one we
+        // asked for — Terminal quantizes resizes to its character-cell grid
+        // (verified live: requested 756x894, got 755x880), and the repeat-
+        // action guard compares against real frames.
+        recordAction(previous: [(window, current)], applied: [(window, window.frame)])
         terminalApp?.activate()
     }
 
@@ -460,14 +464,17 @@ enum WindowControl {
         }
 
         let cells = gridCells(count: targets.count, in: visible)
-        recordAction(
-            previous: targets,
-            applied: zip(targets, cells).map { ($0.window, $1) }
-        )
         for (target, cell) in zip(targets, cells) {
             target.window.unminimizeIfNeeded()
             target.window.setFrame(cell)
         }
+        // Applied frames are read back after setting: Terminal quantizes
+        // resizes to its character-cell grid, and the repeat-action guard
+        // compares against the frames windows really have.
+        recordAction(
+            previous: targets,
+            applied: targets.map { ($0.window, $0.window.frame) }
+        )
         terminalApp?.activate()
         completion(targets.count, skipped, nil)
     }
