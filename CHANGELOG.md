@@ -4,6 +4,32 @@ All notable changes to AgentPulse are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Context % could display impossible values (>100%) for Claude 5-era sessions:
+  the model-to-window mapping predated the Claude 5 family, and API-generated
+  `<synthetic>` transcript lines were counted as real turns. Windows are now
+  version-aware (Claude 4.6+ and the Fable/Mythos/Opus families → 1M, older
+  Sonnet/Haiku → 200k) and synthetic lines are skipped by both the Python and
+  Swift transcript parsers.
+- Restoring a workspace could overwrite one session's resume script with the
+  next one's before Terminal executed it; each resume now uses its own
+  per-session temp file.
+- History model names like `claude-fable-5` displayed as raw IDs instead of
+  "Fable 5".
+
+### Changed
+- Refreshed `MODEL_PRICING` against Anthropic's published rates (2026-08-11):
+  Fable/Mythos $10/$50, Opus 4.5+ $5/$25, Sonnet 5 $2/$10, Haiku 4.5 $1/$5 per
+  1M input/output tokens, with legacy tiers for older generations. Cost totals
+  for recent sessions were previously computed at outdated Opus rates.
+
+### Added
+- Optional `~/.claude/agentpulse-config.json` for overriding context-window
+  sizes per model (substring-matched, longest key wins), honored by both the
+  hook script and the live transcript watcher. Documented in the README.
+
 ## [0.1.2] — 2026-04-23
 
 ### Added

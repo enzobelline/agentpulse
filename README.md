@@ -77,6 +77,21 @@ Claude Code hooks (configured in `~/.claude/settings.json`) call `update_status.
 
 The shell wrapper (`run_update_status.sh`) captures the TTY of the Claude CLI process, enabling click-to-attach — AgentPulse finds the exact Terminal tab by matching TTY devices.
 
+## Configuration (optional)
+
+Context percentages are computed against each model's context window, inferred from the model ID (Claude 4.6+ and the Claude 5 families use the 1M window; older Sonnet/Haiku use 200k). If a new model ships or your account uses a different window, override it in `~/.claude/agentpulse-config.json`:
+
+```json
+{
+  "context_windows": {
+    "claude-fable-5": 1000000,
+    "sonnet": 200000
+  }
+}
+```
+
+Keys are matched as substrings of the model ID (longest match wins), so both exact IDs and family names work. Restart AgentPulse after editing.
+
 ## Troubleshooting
 
 **Can't see the menubar icon:**

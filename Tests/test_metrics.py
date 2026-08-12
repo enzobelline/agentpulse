@@ -1,8 +1,10 @@
 """Unit tests for the pure-logic pieces of update_status.py.
 
 Covers:
-    - _model_family: classifies opus / sonnet / haiku / unknown
-    - _context_window_for: opus → 1M, others → 200k
+    - _model_family / _model_version / _pricing_key: model-ID classification
+    - _context_window_for: 1M for fable/mythos/opus and 4.6+, else 200k;
+      config-file overrides win
+    - _is_synthetic: '<synthetic>' placeholder detection
     - _cost_of_turn: pricing-table math against usage dicts
     - compute_context_pct: tail-read + pct extraction from a fake JSONL
     - compute_final_metrics: full-file scan finals
@@ -63,15 +65,75 @@ class ModelFamilyTests(unittest.TestCase):
 
     def test_sonnet_variants(self):
         self.assertEqual(update_status._model_family("claude-sonnet-4-6"), "sonnet")
-        self.assertEqual(update_status._model_family("claude-sonnet-4-5"), "sonnet")
+        self.assertEqual(update_status._model_family("claude-sonnet-5"), "sonnet")
 
     def test_haiku_variants(self):
         self.assertEqual(update_status._model_family("claude-haiku-4-5-20251001"), "haiku")
 
-    def test_unknown_falls_back_to_opus(self):
-        self.assertEqual(update_status._model_family("claude-something-future"), "opus")
-        self.assertEqual(update_status._model_family(""), "opus")
-        self.assertEqual(update_status._model_family(None), "opus")
+    def test_claude5_families(self):
+        self.assertEqual(update_status._model_family("claude-fable-5"), "fable")
+        self.assertEqual(update_status._model_family("claude-mythos-5"), "mythos")
+
+    def test_unknown_falls_back_to_fable(self):
+        self.assertEqual(update_status._model_family("claude-something-future"), "fable")
+        self.assertEqual(update_status._model_family(""), "fable")
+        self.assertEqual(update_status._model_family(None), "fable")
+
+
+# ---------------------------------------------------------------------------
+# _model_version / _pricing_key / _is_synthetic
+# ---------------------------------------------------------------------------
+
+class ModelVersionTests(unittest.TestCase):
+    def test_major_minor(self):
+        self.assertEqual(update_status._model_version("claude-opus-4-5-20251101"), 4.5)
+        self.assertEqual(update_status._model_version("claude-haiku-4-5-20251001"), 4.5)
+        self.assertEqual(update_status._model_version("claude-opus-4-1-20250805"), 4.1)
+
+    def test_single_digit_major(self):
+        self.assertEqual(update_status._model_version("claude-fable-5"), 5.0)
+        self.assertEqual(update_status._model_version("claude-sonnet-5"), 5.0)
+
+    def test_date_stamp_ignored(self):
+        self.assertEqual(update_status._model_version("claude-3-5-haiku-20241022"), 3.5)
+
+    def test_no_numbers(self):
+        self.assertIsNone(update_status._model_version("claude-fable"))
+        self.assertIsNone(update_status._model_version(""))
+        self.assertIsNone(update_status._model_version(None))
+
+
+class PricingKeyTests(unittest.TestCase):
+    def test_current_generations(self):
+        self.assertEqual(update_status._pricing_key("claude-fable-5"), "fable")
+        self.assertEqual(update_status._pricing_key("claude-opus-5"), "opus")
+        self.assertEqual(update_status._pricing_key("claude-opus-4-8"), "opus")
+        self.assertEqual(update_status._pricing_key("claude-opus-4-5-20251101"), "opus")
+        self.assertEqual(update_status._pricing_key("claude-sonnet-5"), "sonnet")
+        self.assertEqual(update_status._pricing_key("claude-haiku-4-5-20251001"), "haiku")
+
+    def test_legacy_generations(self):
+        self.assertEqual(update_status._pricing_key("claude-opus-4-1-20250805"), "opus-legacy")
+        self.assertEqual(update_status._pricing_key("claude-sonnet-4-6"), "sonnet-legacy")
+        self.assertEqual(update_status._pricing_key("claude-3-5-haiku-20241022"), "haiku-legacy")
+
+    def test_every_key_exists_in_pricing_table(self):
+        for mid in ("claude-fable-5", "claude-mythos-5", "claude-opus-5",
+                    "claude-opus-4-1-20250805", "claude-sonnet-5",
+                    "claude-sonnet-4-6", "claude-haiku-4-5-20251001",
+                    "claude-3-5-haiku-20241022", "unknown-model", "", None):
+            self.assertIn(update_status._pricing_key(mid), update_status.MODEL_PRICING)
+
+
+class SyntheticModelTests(unittest.TestCase):
+    def test_synthetic_detected(self):
+        self.assertTrue(update_status._is_synthetic("<synthetic>"))
+        self.assertTrue(update_status._is_synthetic(""))
+        self.assertTrue(update_status._is_synthetic(None))
+
+    def test_real_models_pass(self):
+        self.assertFalse(update_status._is_synthetic("claude-fable-5"))
+        self.assertFalse(update_status._is_synthetic("claude-opus-4-7"))
 
 
 # ---------------------------------------------------------------------------
@@ -79,19 +141,74 @@ class ModelFamilyTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class ContextWindowTests(unittest.TestCase):
+    def setUp(self):
+        # No config file → pure heuristics
+        update_status._WINDOW_OVERRIDES = None
+        self._patcher = patch.object(update_status, "CONFIG_FILE", "/nonexistent/agentpulse-config.json")
+        self._patcher.start()
+
+    def tearDown(self):
+        self._patcher.stop()
+        update_status._WINDOW_OVERRIDES = None
+
     def test_opus_maps_to_1m(self):
         self.assertEqual(update_status._context_window_for("claude-opus-4-7"), 1_000_000)
-        self.assertEqual(update_status._context_window_for("claude-opus-4-6"), 1_000_000)
+        self.assertEqual(update_status._context_window_for("claude-opus-5"), 1_000_000)
 
-    def test_sonnet_maps_to_200k(self):
-        self.assertEqual(update_status._context_window_for("claude-sonnet-4-6"), 200_000)
+    def test_claude5_families_map_to_1m(self):
+        self.assertEqual(update_status._context_window_for("claude-fable-5"), 1_000_000)
+        self.assertEqual(update_status._context_window_for("claude-mythos-5"), 1_000_000)
 
-    def test_haiku_maps_to_200k(self):
+    def test_46_and_later_map_to_1m(self):
+        # Claude 4.6+ ship the full 1M window at standard rates
+        self.assertEqual(update_status._context_window_for("claude-sonnet-4-6"), 1_000_000)
+        self.assertEqual(update_status._context_window_for("claude-sonnet-5"), 1_000_000)
+
+    def test_older_sonnet_haiku_map_to_200k(self):
+        self.assertEqual(update_status._context_window_for("claude-sonnet-4-5"), 200_000)
         self.assertEqual(update_status._context_window_for("claude-haiku-4-5-20251001"), 200_000)
 
     def test_unknown_maps_to_200k(self):
         self.assertEqual(update_status._context_window_for(""), 200_000)
         self.assertEqual(update_status._context_window_for(None), 200_000)
+
+
+class ContextWindowOverrideTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._config = os.path.join(self._tmp.name, "agentpulse-config.json")
+        self._patcher = patch.object(update_status, "CONFIG_FILE", self._config)
+        self._patcher.start()
+        update_status._WINDOW_OVERRIDES = None
+
+    def tearDown(self):
+        self._patcher.stop()
+        update_status._WINDOW_OVERRIDES = None
+        self._tmp.cleanup()
+
+    def _write_config(self, obj):
+        with open(self._config, "w") as f:
+            json.dump(obj, f)
+
+    def test_exact_model_override_wins(self):
+        self._write_config({"context_windows": {"claude-fable-5": 200_000}})
+        self.assertEqual(update_status._context_window_for("claude-fable-5"), 200_000)
+        # Other models untouched
+        self.assertEqual(update_status._context_window_for("claude-opus-5"), 1_000_000)
+
+    def test_substring_match_and_longest_key_wins(self):
+        self._write_config({"context_windows": {"sonnet": 500_000, "claude-sonnet-5": 750_000}})
+        self.assertEqual(update_status._context_window_for("claude-sonnet-5"), 750_000)
+        self.assertEqual(update_status._context_window_for("claude-sonnet-4-5"), 500_000)
+
+    def test_malformed_config_falls_back_to_heuristics(self):
+        with open(self._config, "w") as f:
+            f.write("not json{")
+        self.assertEqual(update_status._context_window_for("claude-fable-5"), 1_000_000)
+
+    def test_nonpositive_values_ignored(self):
+        self._write_config({"context_windows": {"fable": 0}})
+        self.assertEqual(update_status._context_window_for("claude-fable-5"), 1_000_000)
 
 
 # ---------------------------------------------------------------------------
@@ -100,27 +217,40 @@ class ContextWindowTests(unittest.TestCase):
 
 class CostOfTurnTests(unittest.TestCase):
     def test_opus_pricing_math(self):
-        # Opus rates: (15, 75, 18.75, 1.50) per 1M tokens
+        # Opus 4.5+ rates: (5, 25, 6.25, 0.50) per 1M tokens
         usage = {
             "input_tokens": 1_000_000,
             "output_tokens": 0,
             "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 0,
         }
-        self.assertAlmostEqual(update_status._cost_of_turn(usage, "claude-opus-4-7"), 15.0)
+        self.assertAlmostEqual(update_status._cost_of_turn(usage, "claude-opus-4-7"), 5.0)
+
+    def test_legacy_opus_pricing_math(self):
+        # Opus 4.1 keeps the old (15, 75, 18.75, 1.50) rates
+        usage = {"input_tokens": 1_000_000, "output_tokens": 0,
+                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        self.assertAlmostEqual(update_status._cost_of_turn(usage, "claude-opus-4-1-20250805"), 15.0)
+
+    def test_fable_pricing_math(self):
+        # Fable 5 rates: (10, 50, 12.50, 1.00)
+        usage = {"input_tokens": 1_000_000, "output_tokens": 100_000,
+                 "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+        # 1.0*10 + 0.1*50 = 15.0
+        self.assertAlmostEqual(update_status._cost_of_turn(usage, "claude-fable-5"), 15.0)
 
     def test_opus_full_bundle(self):
-        # 100k input + 200k output + 50k cache_write + 1M cache_read on Opus
+        # 100k input + 200k output + 50k cache_write + 1M cache_read on Opus 4.7
         usage = {
             "input_tokens": 100_000,
             "output_tokens": 200_000,
             "cache_creation_input_tokens": 50_000,
             "cache_read_input_tokens": 1_000_000,
         }
-        # 0.1*15 + 0.2*75 + 0.05*18.75 + 1.0*1.5 = 1.5 + 15 + 0.9375 + 1.5 = 18.9375
+        # 0.1*5 + 0.2*25 + 0.05*6.25 + 1.0*0.5 = 0.5 + 5 + 0.3125 + 0.5 = 6.3125
         self.assertAlmostEqual(
             update_status._cost_of_turn(usage, "claude-opus-4-7"),
-            18.9375,
+            6.3125,
             places=4,
         )
 
@@ -152,9 +282,15 @@ class ComputeContextPctTests(unittest.TestCase):
         os.makedirs(self._project)
         self._patcher = patch.object(update_status, "PROJECTS_DIR", self._tmp.name)
         self._patcher.start()
+        # Isolate from any config file on the dev machine
+        self._cfg_patcher = patch.object(update_status, "CONFIG_FILE", "/nonexistent/config.json")
+        self._cfg_patcher.start()
+        update_status._WINDOW_OVERRIDES = None
 
     def tearDown(self):
         self._patcher.stop()
+        self._cfg_patcher.stop()
+        update_status._WINDOW_OVERRIDES = None
         self._tmp.cleanup()
 
     def test_opus_latest_turn_uses_1m_window(self):
@@ -169,10 +305,10 @@ class ComputeContextPctTests(unittest.TestCase):
         self.assertAlmostEqual(pct, 20.0, places=1)
         self.assertEqual(session["context_window_size"], 1_000_000)
 
-    def test_sonnet_latest_turn_uses_200k_window(self):
+    def test_sonnet45_latest_turn_uses_200k_window(self):
         sid = "sess-sonnet"
         _write_jsonl_for(sid, [
-            _assistant_line("claude-sonnet-4-6", input_t=1000, cache_w=0, cache_r=50_000),
+            _assistant_line("claude-sonnet-4-5", input_t=1000, cache_w=0, cache_r=50_000),
         ], self._project)
         session = {}
         pct = update_status.compute_context_pct(sid, session)
@@ -183,13 +319,34 @@ class ComputeContextPctTests(unittest.TestCase):
     def test_latest_turn_wins_when_mixed(self):
         sid = "sess-mixed"
         _write_jsonl_for(sid, [
-            _assistant_line("claude-sonnet-4-6", cache_r=80_000),
+            _assistant_line("claude-sonnet-4-5", cache_r=80_000),
             _assistant_line("claude-opus-4-7", cache_r=300_000),  # latest → opus/1M
         ], self._project)
         session = {}
         pct = update_status.compute_context_pct(sid, session)
         # 300k / 1M = 30.0
         self.assertAlmostEqual(pct, 30.0, places=1)
+
+    def test_synthetic_latest_line_is_skipped(self):
+        # A trailing <synthetic> line (API placeholder) must not override the
+        # real latest turn — this is the bug that produced >100% displays.
+        sid = "sess-synth"
+        _write_jsonl_for(sid, [
+            _assistant_line("claude-fable-5", cache_r=500_000),
+            _assistant_line("<synthetic>", cache_r=637_000),
+        ], self._project)
+        session = {}
+        pct = update_status.compute_context_pct(sid, session)
+        # 500k / 1M = 50.0 — from the fable line, not the synthetic one
+        self.assertAlmostEqual(pct, 50.0, places=1)
+        self.assertEqual(session["context_window_size"], 1_000_000)
+
+    def test_only_synthetic_lines_returns_none(self):
+        sid = "sess-only-synth"
+        _write_jsonl_for(sid, [
+            _assistant_line("<synthetic>", cache_r=100_000),
+        ], self._project)
+        self.assertIsNone(update_status.compute_context_pct(sid, {}))
 
     def test_missing_session_returns_none(self):
         session = {}
@@ -215,9 +372,15 @@ class ComputeFinalMetricsTests(unittest.TestCase):
         os.makedirs(self._project)
         self._patcher = patch.object(update_status, "PROJECTS_DIR", self._tmp.name)
         self._patcher.start()
+        # Isolate from any config file on the dev machine
+        self._cfg_patcher = patch.object(update_status, "CONFIG_FILE", "/nonexistent/config.json")
+        self._cfg_patcher.start()
+        update_status._WINDOW_OVERRIDES = None
 
     def tearDown(self):
         self._patcher.stop()
+        self._cfg_patcher.stop()
+        update_status._WINDOW_OVERRIDES = None
         self._tmp.cleanup()
 
     def test_returns_expected_shape(self):
@@ -250,6 +413,18 @@ class ComputeFinalMetricsTests(unittest.TestCase):
         ], self._project)
         result = update_status.compute_final_metrics(sid)
         self.assertEqual(result["turn_count"], 2)
+
+    def test_synthetic_lines_excluded_from_finals(self):
+        sid = "sess-synth-finals"
+        _write_jsonl_for(sid, [
+            _assistant_line("claude-fable-5", input_t=1000, out_t=500, cache_r=400_000),
+            _assistant_line("<synthetic>", cache_r=900_000),
+        ], self._project)
+        result = update_status.compute_final_metrics(sid)
+        self.assertEqual(result["model"], "claude-fable-5")
+        self.assertEqual(result["turn_count"], 1)
+        # 401k / 1M = 40.1 — synthetic trailing line ignored
+        self.assertAlmostEqual(result["final_context_pct"], 40.1, places=1)
 
     def test_missing_session_returns_none(self):
         self.assertIsNone(update_status.compute_final_metrics("does-not-exist"))

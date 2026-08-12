@@ -121,22 +121,22 @@ final class SessionActions {
     }
 
     func resumeSession(directory: String, sessionId: String) {
-        guard isValidSessionId(sessionId) else { return }
-        let escapedDir = shellEscape(directory)
-        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume.command"
-        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId)\n"
-        do {
-            try script.write(toFile: tmpPath, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmpPath)
-            NSWorkspace.shared.open(URL(fileURLWithPath: tmpPath))
-        } catch {}
+        launchResumeScript(directory: directory, sessionId: sessionId, extraFlags: "")
     }
 
     func resumeSessionDangerous(directory: String, sessionId: String) {
+        launchResumeScript(directory: directory, sessionId: sessionId,
+                           extraFlags: " --dangerously-skip-permissions")
+    }
+
+    private func launchResumeScript(directory: String, sessionId: String, extraFlags: String) {
         guard isValidSessionId(sessionId) else { return }
         let escapedDir = shellEscape(directory)
-        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume.command"
-        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId) --dangerously-skip-permissions\n"
+        // Unique per session — workspace Restore All fires several resumes in
+        // quick succession, and a shared path could be overwritten before
+        // Terminal executes the earlier script.
+        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume-\(sessionId).command"
+        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId)\(extraFlags)\n"
         do {
             try script.write(toFile: tmpPath, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmpPath)

@@ -406,26 +406,63 @@ def _strip_preamble(text):
     return text
 
 
-# $ per 1M tokens by family: (input, output, cache_creation, cache_read).
-# Rough list-price estimates — update as Anthropic posts new rates.
-# Last verified: 2026-04-20.
+# $ per 1M tokens: (input, output, cache_creation, cache_read).
+# Source: platform.claude.com/docs pricing table. Last verified: 2026-08-11.
+# "-legacy" keys cover older generations that were priced differently.
 MODEL_PRICING = {
-    "opus":   (15.00, 75.00, 18.75, 1.50),
-    "sonnet": ( 3.00, 15.00,  3.75, 0.30),
-    "haiku":  ( 0.80,  4.00,  1.00, 0.08),
+    "fable":         (10.00, 50.00, 12.50, 1.00),
+    "mythos":        (10.00, 50.00, 12.50, 1.00),
+    "opus":          ( 5.00, 25.00,  6.25, 0.50),   # Opus 4.5+
+    "opus-legacy":   (15.00, 75.00, 18.75, 1.50),   # Opus 4.1 and earlier
+    "sonnet":        ( 2.00, 10.00,  2.50, 0.20),   # Sonnet 5+
+    "sonnet-legacy": ( 3.00, 15.00,  3.75, 0.30),   # Sonnet 4.x
+    "haiku":         ( 1.00,  5.00,  1.25, 0.10),   # Haiku 4.5+
+    "haiku-legacy":  ( 0.80,  4.00,  1.00, 0.08),   # Haiku 3.5 and earlier
 }
 
 
 def _model_family(model_id):
     m = (model_id or "").lower()
-    if "opus" in m: return "opus"
-    if "sonnet" in m: return "sonnet"
-    if "haiku" in m: return "haiku"
-    return "opus"  # safest default on unknown Opus-era IDs
+    for fam in ("fable", "mythos", "opus", "sonnet", "haiku"):
+        if fam in m:
+            return fam
+    return "fable"  # unknown → priciest current tier so cost isn't underestimated
+
+
+def _model_version(model_id):
+    """Best-effort numeric version from a model ID: 'claude-opus-4-5-20251101' → 4.5.
+
+    Date stamps (>= 2000) are dropped; a second small number becomes the minor
+    version, so 'claude-sonnet-5' → 5.0 and 'claude-haiku-4-5-...' → 4.5.
+    """
+    nums = [int(t) for t in re.split(r"[^0-9]+", model_id or "") if t]
+    nums = [n for n in nums if n < 2000]
+    if not nums:
+        return None
+    minor = nums[1] if len(nums) > 1 and nums[1] < 100 else 0
+    return nums[0] + minor / 10.0
+
+
+def _pricing_key(model_id):
+    fam = _model_family(model_id)
+    v = _model_version(model_id)
+    if v is not None:
+        if fam == "opus" and v < 4.5:
+            return "opus-legacy"
+        if fam == "sonnet" and v < 5:
+            return "sonnet-legacy"
+        if fam == "haiku" and v < 4.5:
+            return "haiku-legacy"
+    return fam
+
+
+def _is_synthetic(model):
+    """API-generated placeholder lines (model '<synthetic>') carry no real usage."""
+    return not model or model.startswith("<")
 
 
 def _cost_of_turn(usage, model_id):
-    ip, op, cw, cr = MODEL_PRICING[_model_family(model_id)]
+    ip, op, cw, cr = MODEL_PRICING[_pricing_key(model_id)]
     return (
         usage.get("input_tokens", 0) * ip
         + usage.get("output_tokens", 0) * op
@@ -463,6 +500,8 @@ def compute_final_metrics(session_id):
                 if not usage:
                     continue
                 model = msg.get("model")
+                if _is_synthetic(model):
+                    continue
                 total_cost += _cost_of_turn(usage, model)
                 latest_tokens = (usage.get("input_tokens", 0)
                                  + usage.get("cache_creation_input_tokens", 0)
@@ -483,15 +522,47 @@ def compute_final_metrics(session_id):
     }
 
 
+CONFIG_FILE = os.path.expanduser("~/.claude/agentpulse-config.json")
+_WINDOW_OVERRIDES = None
+
+
+def _window_overrides():
+    """User overrides from ~/.claude/agentpulse-config.json, as a list of
+    (lowercased substring, window) pairs sorted longest-substring first.
+
+    Format: {"context_windows": {"claude-fable-5": 1000000}} — keys are matched
+    as substrings of the model ID, so a bare family name like "sonnet" works too.
+    """
+    global _WINDOW_OVERRIDES
+    if _WINDOW_OVERRIDES is None:
+        overrides = {}
+        try:
+            with open(CONFIG_FILE) as f:
+                raw = (json.load(f).get("context_windows") or {})
+            overrides = {str(k).lower(): int(v) for k, v in raw.items() if int(v) > 0}
+        except (OSError, ValueError, TypeError, AttributeError):
+            overrides = {}
+        _WINDOW_OVERRIDES = sorted(overrides.items(), key=lambda kv: -len(kv[0]))
+    return _WINDOW_OVERRIDES
+
+
 def _context_window_for(model):
     """Context window size for a given Claude model ID.
 
-    Opus 4.x in Claude Code defaults to the 1M-context variant for most users;
-    the [1m] flag isn't written into the transcript, so we assume opus = 1M.
-    Sonnet and Haiku stay on the standard 200k. Unknown models fall back to 200k.
+    Claude 4.6+ and the Claude 5 families (fable/mythos) ship the full 1M
+    window at standard rates; Opus 4.x in Claude Code already defaulted to the
+    1M variant (the [1m] flag isn't written into the transcript). Older Sonnet/
+    Haiku and unknown IDs fall back to 200k. Config-file overrides win over
+    all heuristics.
     """
     m = (model or "").lower()
-    if "opus" in m:
+    for pattern, window in _window_overrides():
+        if pattern in m:
+            return window
+    if "fable" in m or "mythos" in m or "opus" in m:
+        return 1_000_000
+    v = _model_version(m)
+    if v is not None and v >= 4.6:
         return 1_000_000
     return 200_000
 
@@ -534,7 +605,7 @@ def compute_context_pct(session_id, session_data):
             continue
         msg = d.get("message") or {}
         usage = msg.get("usage")
-        if not usage:
+        if not usage or _is_synthetic(msg.get("model")):
             continue
         latest_tokens = (usage.get("input_tokens", 0)
                          + usage.get("cache_creation_input_tokens", 0)
