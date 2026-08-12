@@ -14,67 +14,144 @@ final class SessionActions {
     // MARK: - Go to Terminal
 
     func goToTerminal(key: String) {
+        attachToSession(key: key)
+    }
+
+    private enum AttachScriptResult {
+        case found(CGWindowID?)
+        case notFound
+    }
+
+    /// Selects and raises the session's Terminal tab if it still exists,
+    /// otherwise opens a new Terminal window at the session's directory.
+    /// `handle` receives the resulting window's CGWindowID on the main
+    /// thread (nil when it couldn't be determined).
+    private func attachToSession(
+        key: String,
+        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+    ) {
         let session = store.sessions[key]
         // Try TTY attach for any status — the AppleScript's "not found" path
         // gracefully falls back to openTerminalAt if the window actually is gone.
         switch resolveAttachAction(session: session, sessionKey: key) {
         case .openTerminal(let dir):
-            openTerminalAt(dir)
+            openTerminalAt(dir, then: handle)
         case .activateWindow(let tty):
             let fallbackDir = session?.directory ?? key
-            let script = """
-                tell application "Terminal"
-                    repeat with w in windows
-                        try
-                            repeat with t in tabs of w
-                                if tty of t is "\(tty)" then
-                                    set selected tab of w to t
-                                    set frontmost of w to true
-                                    activate
-                                    return "found"
-                                end if
-                            end repeat
-                        end try
-                    end repeat
-                    return "not found"
-                end tell
-                """
-            // Run off main thread to avoid blocking UI
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                process.arguments = ["-e", script]
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                process.standardError = pipe
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if output != "found" {
-                        DispatchQueue.main.async { self?.openTerminalAt(fallbackDir) }
-                    }
-                } catch {
-                    DispatchQueue.main.async { self?.openTerminalAt(fallbackDir) }
+            runAttachScript(tty: tty) { [weak self] result in
+                switch result {
+                case .found(let windowId):
+                    handle(windowId)
+                case .notFound:
+                    self?.openTerminalAt(fallbackDir, then: handle)
                 }
             }
         }
     }
 
-    private func openTerminalAt(_ path: String) {
+    /// Runs the AppleScript that selects and raises the Terminal tab for
+    /// `tty`. Reports the raised window's id (Terminal's AppleScript window
+    /// id is its CGWindowID) so callers can address that exact window.
+    private func runAttachScript(tty: String, completion: @escaping @MainActor @Sendable (AttachScriptResult) -> Void) {
+        let script = """
+            tell application "Terminal"
+                repeat with w in windows
+                    try
+                        repeat with t in tabs of w
+                            if tty of t is "\(tty)" then
+                                set selected tab of w to t
+                                set frontmost of w to true
+                                activate
+                                return "found:" & (id of w)
+                            end if
+                        end repeat
+                    end try
+                end repeat
+                return "not found"
+            end tell
+            """
+        Osascript.run(script) { result in
+            guard case .success(let output) = result else {
+                completion(.notFound)
+                return
+            }
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("found") {
+                completion(.found(trimmed.split(separator: ":").last.flatMap { CGWindowID($0) }))
+            } else {
+                completion(.notFound)
+            }
+        }
+    }
+
+    private func openTerminalAt(
+        _ path: String,
+        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+    ) {
         let escaped = path.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let script = """
             tell application "Terminal"
                 activate
                 do script "cd \\"\(escaped)\\""
+                return id of front window
             end tell
             """
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        Osascript.run(script) { result in
+            guard case .success(let output) = result else {
+                handle(nil)
+                return
+            }
+            handle(CGWindowID(output.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+    }
+
+    // MARK: - Window Snapping (Accessibility API, technique from Rectangle)
+
+    /// Attaches to the session's Terminal tab (or opens a fresh window),
+    /// then moves/resizes that exact window, addressed by its CGWindowID.
+    /// If Accessibility permission is missing, the system prompt is shown
+    /// and the snap runs once granted (bounded — see withAccessibility).
+    func snapTerminal(key: String, position: SnapPosition) {
+        WindowControl.withAccessibility { [weak self] in
+            self?.attachToSession(key: key) { windowId in
+                WindowControl.snapTerminalWindow(withId: windowId, to: position, fallbackToFocused: true)
+            }
+        }
+    }
+
+    /// True when at least one tracked session has a window we could tile.
+    var hasTileableSessions: Bool {
+        store.sessions.values.contains { session in
+            session.tty.map { isValidTTY($0) } == true
+        }
+    }
+
+    /// Tiles every window hosting a tracked session into a grid, in session
+    /// priority order (same order as the list) so the layout is predictable.
+    /// `completion` receives (tiled, skipped, errorMessage).
+    func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, String?) -> Void) {
+        WindowControl.withAccessibility({ [weak self] in
+            guard let self else { return }
+            let ttys = orderedTileTtys(
+                sessions: self.store.sessions.map { $0 },
+                pinnedSessions: self.store.settings.pinnedSessions
+            )
+            guard !ttys.isEmpty else {
+                completion(0, 0, nil)
+                return
+            }
+            WindowControl.tileTerminalWindows(ttys: ttys, completion: completion)
+        }, onUnavailable: {
+            completion(0, 0, "Accessibility permission needed")
+        })
+    }
+
+    /// Puts the windows touched by the last snap/tile back where they were.
+    func restoreWindowLayout() {
+        WindowControl.withAccessibility {
+            WindowControl.restoreLastLayout()
+        }
     }
 
     // MARK: - Pin / Unpin

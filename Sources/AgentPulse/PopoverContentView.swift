@@ -17,6 +17,9 @@ struct PopoverContentView: View {
     @State private var tick = 0  // drives live timestamp updates
     @State private var showSavedConfirmation = false
     @State private var editingSessionId: String?
+    @State private var tileSummary: String?
+    @State private var tileSummaryGeneration = 0
+    private let layoutState = WindowLayoutState.shared
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -163,13 +166,9 @@ struct PopoverContentView: View {
             Divider()
 
             HStack(spacing: 6) {
-                Button("Quit") {
+                FooterButton(title: "Quit") {
                     confirmQuit()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.caption)
-                .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
 
                 if !sessions.isEmpty {
                     if showSavedConfirmation {
@@ -178,29 +177,42 @@ struct PopoverContentView: View {
                             .foregroundStyle(.green)
                             .transition(.opacity)
                     } else {
-                        Button("Save") {
+                        FooterButton(title: "Save", color: .blue) {
                             WorkspaceManager.shared.save(sessions: sessions)
                             withAnimation { showSavedConfirmation = true }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 withAnimation { showSavedConfirmation = false }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.blue)
-                        .font(.caption)
-                        .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
                         .transition(.opacity)
                     }
 
                     if doneCount > 0 {
-                        Button("Clear Done (\(doneCount))") {
+                        FooterButton(title: "Clear Done (\(doneCount))") {
                             let keys = sessions.filter { $0.value.status == "done" }.map(\.key)
                             store.removeSessions(keys)
                         }
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
+                    }
+
+                    if actions.hasTileableSessions {
+                        FooterButton(title: "Tile Windows") {
+                            actions.tileSessionWindows { tiled, skipped, errorMessage in
+                                showTileSummary(tiled: tiled, skipped: skipped, errorMessage: errorMessage)
+                            }
+                        }
+                    }
+
+                    if layoutState.canRestore {
+                        FooterButton(title: "Restore Layout") {
+                            actions.restoreWindowLayout()
+                        }
+                    }
+
+                    if let tileSummary {
+                        Text(tileSummary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
                     }
                 }
 
@@ -228,6 +240,30 @@ struct PopoverContentView: View {
         }
     }
 
+    // MARK: - Tile feedback
+
+    private func showTileSummary(tiled: Int, skipped: Int, errorMessage: String?) {
+        let text: String
+        if let errorMessage {
+            text = errorMessage
+        } else if tiled == 0 {
+            text = skipped > 0 ? "No windows on this Space" : "No windows found"
+        } else if skipped > 0 {
+            text = "Tiled \(tiled) · \(skipped) on other Spaces"
+        } else {
+            text = "Tiled \(tiled)"
+        }
+        tileSummaryGeneration += 1
+        let generation = tileSummaryGeneration
+        withAnimation { tileSummary = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            // Only the newest summary's timer may clear the text.
+            if tileSummaryGeneration == generation {
+                withAnimation { tileSummary = nil }
+            }
+        }
+    }
+
     // MARK: - Grouping
 
     private func groupSessions(_ sessions: [String: Session]) -> [(directory: String, items: [(key: String, session: Session)])] {
@@ -248,6 +284,30 @@ struct PopoverContentView: View {
             }
         }
         return groups
+    }
+
+    // MARK: - Footer button
+
+    /// The footer's shared plain-caption button style (hover cursor included),
+    /// so the five footer buttons can't drift apart.
+    private struct FooterButton: View {
+        let title: String
+        var color: Color = .secondary
+        let action: () -> Void
+
+        init(title: String, color: Color = .secondary, action: @escaping () -> Void) {
+            self.title = title
+            self.color = color
+            self.action = action
+        }
+
+        var body: some View {
+            Button(title, action: action)
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(color)
+                .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
+        }
     }
 
     private func confirmClearAll() {
@@ -418,6 +478,15 @@ struct SessionRowView: View {
             Button("Go to Terminal") {
                 dismiss?()
                 actions.goToTerminal(key: key)
+            }
+
+            Menu("Snap Window") {
+                ForEach(SnapPosition.allCases) { position in
+                    Button(position.label) {
+                        dismiss?()
+                        actions.snapTerminal(key: key, position: position)
+                    }
+                }
             }
 
             Divider()

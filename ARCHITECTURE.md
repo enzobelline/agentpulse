@@ -143,11 +143,14 @@ The directory drives:
 
 ## AppleScript Usage
 
-AgentPulse uses AppleScript (`NSAppleScript`) in three places:
+AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 
-1. **Attach to session** — iterates Terminal.app windows/tabs, matches TTY, brings window to front
-2. **Open in Terminal** — `do script "cd /path"` opens a new Terminal window
+1. **Attach to session** — iterates Terminal.app windows/tabs, matches TTY, brings window to front, and returns the window's `id` (Terminal's AppleScript window id is its CGWindowID, which the Accessibility layer uses to address that exact window)
+2. **Open in Terminal** — `do script "cd /path"` opens a new Terminal window and returns its window id
 3. **Worktree launch** — `do script "cd /path && claude"` opens Terminal and starts Claude
+4. **Tile window query** — reports every tracked tab's TTY with its window's id and bounds, so the snap/tile feature (WindowControl.swift) can plan a deterministic grid and resolve windows by identity
+
+The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows".
 
 These are distinct from **terminal-notifier** which handles desktop notifications (banners). terminal-notifier and AppleScript serve completely different purposes:
 - terminal-notifier → push notification banners to Notification Center
