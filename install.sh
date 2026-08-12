@@ -68,7 +68,17 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<INFOPLIST_EOF
 </dict>
 </plist>
 INFOPLIST_EOF
-echo "  ✓ App bundle created."
+# Bind the bundle identifier into an ad-hoc signature. Without a real signing
+# certificate the code hash still changes every build, and macOS ties TCC
+# grants (Accessibility) to that hash — so a rebuilt binary silently loses its
+# grant while the System Settings toggle still shows "on". Reset the stale
+# entry so the next use re-prompts cleanly instead of failing silently.
+codesign --force -s - --identifier com.agentpulse.menubar "$APP_BUNDLE" 2>/dev/null || true
+if tccutil reset Accessibility com.agentpulse.menubar >/dev/null 2>&1; then
+    echo "  ✓ App bundle created (Accessibility grant reset — re-allow on next use)."
+else
+    echo "  ✓ App bundle created."
+fi
 
 # ---------- 2. Stop old Python menubar if running ----------
 if [ -f "$OLD_LAUNCH_AGENT" ]; then
