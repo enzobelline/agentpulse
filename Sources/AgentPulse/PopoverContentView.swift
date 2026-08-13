@@ -480,9 +480,12 @@ struct SessionRowView: View {
                 actions.goToTerminal(key: key)
             }
 
-            Menu("Snap Window") {
+            // Inline section, not a Menu submenu: SwiftUI submenus inside a
+            // .contextMenu don't reliably expand when hosted in a menubar
+            // popover.
+            Section("Snap Window") {
                 ForEach(SnapPosition.allCases) { position in
-                    Button(position.label) {
+                    Button("Snap \(position.label)") {
                         dismiss?()
                         actions.snapTerminal(key: key, position: position)
                     }
