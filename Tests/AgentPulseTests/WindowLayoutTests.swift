@@ -166,7 +166,22 @@ struct WindowLayoutTests {
 
     // MARK: - orderedTileTtys
 
-    @Test("Pinned sessions' ttys come first")
+    private func session(status: String, tty: String?) -> Session {
+        Session(name: "test", status: status, updatedAt: 1000, startedAt: 1000, tty: tty)
+    }
+
+    @Test("Triage order: waiting, then done, then running")
+    func ttysTriageOrder() {
+        let sessions = [
+            (key: "a", value: session(status: "running", tty: "/dev/ttys001")),
+            (key: "b", value: session(status: "done", tty: "/dev/ttys002")),
+            (key: "c", value: session(status: "waiting", tty: "/dev/ttys003")),
+        ]
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [])
+        #expect(ttys == ["/dev/ttys003", "/dev/ttys002", "/dev/ttys001"])
+    }
+
+    @Test("Pinned breaks ties within a triage tier")
     func ttysPriorityOrder() {
         let sessions = [
             (key: "a", value: session(tty: "/dev/ttys001")),
@@ -174,6 +189,16 @@ struct WindowLayoutTests {
         ]
         let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"])
         #expect(ttys == ["/dev/ttys002", "/dev/ttys001"])
+    }
+
+    @Test("Pinned does not outrank a session that is blocked on the user")
+    func ttysWaitingBeatsPinned() {
+        let sessions = [
+            (key: "a", value: session(status: "waiting", tty: "/dev/ttys001")),
+            (key: "b", value: session(status: "running", tty: "/dev/ttys002")),
+        ]
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"])
+        #expect(ttys == ["/dev/ttys001", "/dev/ttys002"])
     }
 
     @Test("Shared and invalid ttys are deduped and dropped")

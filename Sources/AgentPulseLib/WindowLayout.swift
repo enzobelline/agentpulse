@@ -145,12 +145,33 @@ public func gridCells(count: Int, in visible: CGRect) -> [CGRect] {
 
 // MARK: - TTY ordering
 
-/// The unique, valid TTYs of the given sessions in priority order (same
-/// order as the session list), for deterministic tile layouts.
+/// Tile order is triage order: the grid reads top-left → bottom-right as
+/// "what demands me most". Sessions blocked on the user (waiting) come
+/// first, then finished ones (done), then running ones. Pinned breaks ties
+/// within a tier, then the timestamp (oldest attention first; running
+/// sessions by start time).
+public func tileSortKey(key: String, session s: Session, pinnedSessions: [String]) -> (Int, Int, TimeInterval) {
+    let tier: Int
+    switch s.status {
+    case "waiting": tier = 0
+    case "done": tier = 1
+    default: tier = 2
+    }
+    let pinnedRank = pinnedSessions.contains(key) ? 0 : 1
+    let t = tier == 2 ? (s.startedAt ?? s.updatedAt) : s.updatedAt
+    return (tier, pinnedRank, t)
+}
+
+/// The unique, valid TTYs of the given sessions in triage order (see
+/// tileSortKey), for deterministic attention-first tile layouts.
 public func orderedTileTtys(sessions: [(key: String, value: Session)], pinnedSessions: [String]) -> [String] {
+    let ordered = sessions.sorted {
+        tileSortKey(key: $0.key, session: $0.value, pinnedSessions: pinnedSessions) <
+        tileSortKey(key: $1.key, session: $1.value, pinnedSessions: pinnedSessions)
+    }
     var seen = Set<String>()
     var ttys: [String] = []
-    for (_, session) in sortedByPriority(sessions, pinnedSessions: pinnedSessions) {
+    for (_, session) in ordered {
         if let tty = session.tty?.trimmingCharacters(in: .whitespaces),
            isValidTTY(tty), seen.insert(tty).inserted {
             ttys.append(tty)

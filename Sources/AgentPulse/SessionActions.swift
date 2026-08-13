@@ -127,9 +127,10 @@ final class SessionActions {
         }
     }
 
-    /// Tiles every window hosting a tracked session into a grid, in session
-    /// priority order (same order as the list) so the layout is predictable.
-    /// `completion` receives (tiled, skipped, errorMessage).
+    /// Tiles every window hosting a tracked session into a grid, in triage
+    /// order: waiting sessions top-left, then done, then running — the grid
+    /// reads as "what demands me most". Re-clicking Tile re-sorts by the
+    /// current statuses. `completion` receives (tiled, skipped, errorMessage).
     func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, String?) -> Void) {
         WindowControl.withAccessibility({ [weak self] in
             guard let self else { return }
