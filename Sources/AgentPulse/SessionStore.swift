@@ -61,6 +61,9 @@ final class SessionStore {
             settings = decoded.settings
             // Prune pinned entries that reference non-existent sessions
             settings.pinnedSessions.removeAll { !sessions.keys.contains($0) }
+            if let champion = settings.championSession, !sessions.keys.contains(champion) {
+                settings.championSession = nil
+            }
 
             if needsPersist {
                 withFileLock {
@@ -169,12 +172,18 @@ final class SessionStore {
             }
             let keySet = Set(keys)
             data.settings.pinnedSessions.removeAll { keySet.contains($0) }
+            if let champion = data.settings.championSession, keySet.contains(champion) {
+                data.settings.championSession = nil
+            }
             writeFile(data)
         }
         // Update in-memory state
         for key in keys { sessions.removeValue(forKey: key) }
         let keySet = Set(keys)
         settings.pinnedSessions.removeAll { keySet.contains($0) }
+        if let champion = settings.championSession, keySet.contains(champion) {
+            settings.championSession = nil
+        }
     }
 
     func renameSession(_ key: String, displayName: String?) {
@@ -195,6 +204,17 @@ final class SessionStore {
                 data.settings.pinnedSessions.append(key)
             }
             settings.pinnedSessions = data.settings.pinnedSessions
+            writeFile(data)
+        }
+    }
+
+    /// Sets the champion session. Only one at a time — a new champion
+    /// replaces any previous. Pass `nil` to clear.
+    func setChampion(_ key: String?) {
+        withFileLock {
+            var data = readCurrentFile()
+            data.settings.championSession = key
+            settings.championSession = key
             writeFile(data)
         }
     }

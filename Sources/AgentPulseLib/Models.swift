@@ -68,6 +68,10 @@ public struct Settings: Codable {
     public var pinnedSessions: [String]
     public var maxVisibleSessions: Int
     public var autoClearAfterMinutes: Int
+    /// Session key with "focus" priority — beats pinned, waiting, and
+    /// just-finished in both row order and tile layout. Stays set until the
+    /// user clears it (or the session is dismissed).
+    public var championSession: String?
 
     public static let availableSounds = ["Glass", "Purr", "Tink", "Pop", "Bottle", "Ping", "Sosumi"]
 
@@ -80,9 +84,10 @@ public struct Settings: Codable {
         case pinnedSessions = "pinned_sessions"
         case maxVisibleSessions = "max_visible_sessions"
         case autoClearAfterMinutes = "auto_clear_after_minutes"
+        case championSession = "champion_session"
     }
 
-    public init(soundEnabled: Bool = true, notificationsEnabled: Bool = true, waitingSound: String = "Purr", doneSound: String = "Glass", firstRunComplete: Bool = false, pinnedSessions: [String] = [], maxVisibleSessions: Int = 5, autoClearAfterMinutes: Int = 5) {
+    public init(soundEnabled: Bool = true, notificationsEnabled: Bool = true, waitingSound: String = "Purr", doneSound: String = "Glass", firstRunComplete: Bool = false, pinnedSessions: [String] = [], maxVisibleSessions: Int = 5, autoClearAfterMinutes: Int = 5, championSession: String? = nil) {
         self.soundEnabled = soundEnabled
         self.notificationsEnabled = notificationsEnabled
         self.waitingSound = waitingSound
@@ -91,6 +96,7 @@ public struct Settings: Codable {
         self.pinnedSessions = pinnedSessions
         self.maxVisibleSessions = maxVisibleSessions
         self.autoClearAfterMinutes = autoClearAfterMinutes
+        self.championSession = championSession
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +109,7 @@ public struct Settings: Codable {
         pinnedSessions = try container.decodeIfPresent([String].self, forKey: .pinnedSessions) ?? []
         maxVisibleSessions = try container.decodeIfPresent(Int.self, forKey: .maxVisibleSessions) ?? 5
         autoClearAfterMinutes = try container.decodeIfPresent(Int.self, forKey: .autoClearAfterMinutes) ?? 5
+        championSession = try container.decodeIfPresent(String.self, forKey: .championSession)
     }
 }
 

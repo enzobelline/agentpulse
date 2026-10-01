@@ -166,8 +166,8 @@ struct WindowLayoutTests {
 
     // MARK: - orderedTileTtys
 
-    private func session(status: String, tty: String?) -> Session {
-        Session(name: "test", status: status, updatedAt: 1000, startedAt: 1000, tty: tty)
+    private func session(status: String, tty: String?, updatedAt: TimeInterval = 1000) -> Session {
+        Session(name: "test", status: status, updatedAt: updatedAt, startedAt: 1000, tty: tty)
     }
 
     @Test("Triage order: waiting, then done, then running")
@@ -177,8 +177,46 @@ struct WindowLayoutTests {
             (key: "b", value: session(status: "done", tty: "/dev/ttys002")),
             (key: "c", value: session(status: "waiting", tty: "/dev/ttys003")),
         ]
-        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [])
+        // now = 1_000_000 is far past the just-finished window → b falls to
+        // tier 3 (older done), so the ordering is unchanged from before.
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1_000_000)
         #expect(ttys == ["/dev/ttys003", "/dev/ttys002", "/dev/ttys001"])
+    }
+
+    @Test("Champion beats waiting")
+    func ttysChampionBeatsWaiting() {
+        let sessions = [
+            (key: "a", value: session(status: "waiting", tty: "/dev/ttys001")),
+            (key: "b", value: session(status: "running", tty: "/dev/ttys002")),
+        ]
+        let ttys = orderedTileTtys(
+            sessions: sessions,
+            pinnedSessions: [],
+            championSession: "b",
+            now: 1_000_000
+        )
+        #expect(ttys == ["/dev/ttys002", "/dev/ttys001"])
+    }
+
+    @Test("Just-finished done beats older done")
+    func ttysJustFinishedBeatsOlderDone() {
+        let sessions = [
+            (key: "old", value: session(status: "done", tty: "/dev/ttys001", updatedAt: 500)),
+            (key: "fresh", value: session(status: "done", tty: "/dev/ttys002", updatedAt: 990)),
+        ]
+        // now = 1000, window = 30 → fresh.updatedAt = 990 is inside (tier 2),
+        // old.updatedAt = 500 is outside (tier 3).
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1000)
+        #expect(ttys == ["/dev/ttys002", "/dev/ttys001"])
+    }
+
+    @Test("Tile list is capped at the limit")
+    func ttysLimit() {
+        let sessions = (1...6).map { i in
+            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
+        }
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
+        #expect(ttys.count == 4)
     }
 
     @Test("Pinned breaks ties within a triage tier")
@@ -187,7 +225,7 @@ struct WindowLayoutTests {
             (key: "a", value: session(tty: "/dev/ttys001")),
             (key: "b", value: session(tty: "/dev/ttys002")),
         ]
-        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"])
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"], now: 1_000_000)
         #expect(ttys == ["/dev/ttys002", "/dev/ttys001"])
     }
 
@@ -197,7 +235,7 @@ struct WindowLayoutTests {
             (key: "a", value: session(status: "waiting", tty: "/dev/ttys001")),
             (key: "b", value: session(status: "running", tty: "/dev/ttys002")),
         ]
-        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"])
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: ["b"], now: 1_000_000)
         #expect(ttys == ["/dev/ttys001", "/dev/ttys002"])
     }
 
@@ -209,7 +247,7 @@ struct WindowLayoutTests {
             (key: "c", value: session(tty: "??")),
             (key: "d", value: session(tty: nil)),
         ]
-        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [])
+        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1_000_000)
         #expect(ttys == ["/dev/ttys001"])
     }
 }

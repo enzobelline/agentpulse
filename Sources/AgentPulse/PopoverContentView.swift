@@ -269,7 +269,8 @@ struct PopoverContentView: View {
     private func groupSessions(_ sessions: [String: Session]) -> [(directory: String, items: [(key: String, session: Session)])] {
         let sorted = AgentPulseLib.sortedByPriority(
             sessions.map { $0 },
-            pinnedSessions: store.settings.pinnedSessions
+            pinnedSessions: store.settings.pinnedSessions,
+            championSession: store.settings.championSession
         )
         var groups: [(directory: String, items: [(key: String, session: Session)])] = []
         var groupIndex: [String: Int] = [:]
@@ -493,6 +494,10 @@ struct SessionRowView: View {
             }
 
             Divider()
+
+            Button(actions.isChampion(key: key) ? "Clear Focus" : "Focus Session") {
+                actions.toggleChampion(key: key)
+            }
 
             Button(actions.isPinned(key: key) ? "Unpin" : "Pin") {
                 actions.togglePin(key: key)

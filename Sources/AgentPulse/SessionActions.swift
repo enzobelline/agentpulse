@@ -136,7 +136,8 @@ final class SessionActions {
             guard let self else { return }
             let ttys = orderedTileTtys(
                 sessions: self.store.sessions.map { $0 },
-                pinnedSessions: self.store.settings.pinnedSessions
+                pinnedSessions: self.store.settings.pinnedSessions,
+                championSession: self.store.settings.championSession
             )
             guard !ttys.isEmpty else {
                 completion(0, 0, nil)
@@ -163,6 +164,19 @@ final class SessionActions {
 
     func isPinned(key: String) -> Bool {
         store.settings.pinnedSessions.contains(key)
+    }
+
+    // MARK: - Champion (Focus Session)
+
+    /// True when `key` is the current champion.
+    func isChampion(key: String) -> Bool {
+        store.settings.championSession == key
+    }
+
+    /// Toggle champion status for `key`: if already champion, clear; else
+    /// become the sole champion (replacing any previous).
+    func toggleChampion(key: String) {
+        store.setChampion(isChampion(key: key) ? nil : key)
     }
 
     // MARK: - Dismiss

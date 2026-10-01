@@ -131,7 +131,11 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             return
         }
 
-        let sorted = AgentPulseLib.sortedByPriority(all.map { $0 }, pinnedSessions: store.settings.pinnedSessions)
+        let sorted = AgentPulseLib.sortedByPriority(
+            all.map { $0 },
+            pinnedSessions: store.settings.pinnedSessions,
+            championSession: store.settings.championSession
+        )
         let pinnedSet = Set(store.settings.pinnedSessions)
         let maxVisible = store.settings.maxVisibleSessions
 

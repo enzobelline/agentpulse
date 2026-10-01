@@ -145,29 +145,79 @@ public func gridCells(count: Int, in visible: CGRect) -> [CGRect] {
 
 // MARK: - TTY ordering
 
+/// Default cap on how many windows the tile action will arrange. Four fits a
+/// 2×2 grid, which is where a tiled layout stops being useful (anything past
+/// that is unreadable Terminal fonts). Sessions past the cap stay in the
+/// popover list but aren't moved on screen.
+public let defaultTileLimit = 4
+
+/// Default "just finished" window: a done session within this many seconds
+/// of its last update ranks above older done sessions so the result of a
+/// completed task is where you expect it right after it lands.
+public let defaultJustFinishedWindow: TimeInterval = 30
+
 /// Tile order is triage order: the grid reads top-left → bottom-right as
-/// "what demands me most". Sessions blocked on the user (waiting) come
-/// first, then finished ones (done), then running ones. Pinned breaks ties
-/// within a tier, then the timestamp (oldest attention first; running
-/// sessions by start time).
-public func tileSortKey(key: String, session s: Session, pinnedSessions: [String]) -> (Int, Int, TimeInterval) {
+/// "what demands me most".
+///
+/// Tiers, high → low:
+///   0. Champion — single user-focused session beats everything.
+///   1. Waiting — blocked on user input.
+///   2. Just-finished — `status == "done"` with `updatedAt` within
+///      `justFinishedWindow` seconds of `now`. Catches you at the deciding
+///      moment right after a session completes a task.
+///   3. Done (older).
+///   4. Running.
+///
+/// Pinned breaks ties within a tier; then the timestamp (oldest attention
+/// first; running sessions by start time).
+public func tileSortKey(
+    key: String,
+    session s: Session,
+    pinnedSessions: [String],
+    championSession: String? = nil,
+    now: TimeInterval,
+    justFinishedWindow: TimeInterval = defaultJustFinishedWindow
+) -> (Int, Int, TimeInterval) {
     let tier: Int
-    switch s.status {
-    case "waiting": tier = 0
-    case "done": tier = 1
-    default: tier = 2
+    if championSession == key {
+        tier = 0
+    } else {
+        switch s.status {
+        case "waiting":
+            tier = 1
+        case "done":
+            tier = (now - s.updatedAt) <= justFinishedWindow ? 2 : 3
+        default:
+            tier = 4
+        }
     }
     let pinnedRank = pinnedSessions.contains(key) ? 0 : 1
-    let t = tier == 2 ? (s.startedAt ?? s.updatedAt) : s.updatedAt
+    let t = tier == 4 ? (s.startedAt ?? s.updatedAt) : s.updatedAt
     return (tier, pinnedRank, t)
 }
 
 /// The unique, valid TTYs of the given sessions in triage order (see
-/// tileSortKey), for deterministic attention-first tile layouts.
-public func orderedTileTtys(sessions: [(key: String, value: Session)], pinnedSessions: [String]) -> [String] {
+/// `tileSortKey`), truncated to `limit` (default 4) so tile layouts stay
+/// readable. `now` defaults to the current wall clock; pass it explicitly in
+/// tests for deterministic just-finished behavior.
+public func orderedTileTtys(
+    sessions: [(key: String, value: Session)],
+    pinnedSessions: [String],
+    championSession: String? = nil,
+    now: TimeInterval? = nil,
+    justFinishedWindow: TimeInterval = defaultJustFinishedWindow,
+    limit: Int = defaultTileLimit
+) -> [String] {
+    let clock = now ?? Date().timeIntervalSince1970
     let ordered = sessions.sorted {
-        tileSortKey(key: $0.key, session: $0.value, pinnedSessions: pinnedSessions) <
-        tileSortKey(key: $1.key, session: $1.value, pinnedSessions: pinnedSessions)
+        tileSortKey(
+            key: $0.key, session: $0.value, pinnedSessions: pinnedSessions,
+            championSession: championSession, now: clock, justFinishedWindow: justFinishedWindow
+        ) <
+        tileSortKey(
+            key: $1.key, session: $1.value, pinnedSessions: pinnedSessions,
+            championSession: championSession, now: clock, justFinishedWindow: justFinishedWindow
+        )
     }
     var seen = Set<String>()
     var ttys: [String] = []
@@ -175,6 +225,7 @@ public func orderedTileTtys(sessions: [(key: String, value: Session)], pinnedSes
         if let tty = session.tty?.trimmingCharacters(in: .whitespaces),
            isValidTTY(tty), seen.insert(tty).inserted {
             ttys.append(tty)
+            if ttys.count >= limit { break }
         }
     }
     return ttys

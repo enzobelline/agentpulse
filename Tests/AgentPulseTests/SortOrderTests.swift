@@ -133,15 +133,28 @@ struct SortOrderTests {
 
     // MARK: - Direct sort key API
 
-    @Test("Sort key tier values: pinned=0, attention=1, running=2")
+    @Test("Sort key tier values: champion=0, pinned=1, attention=2, running=3")
     func sortKeyTierValues() {
         let s = session(status: "running")
+        let champion = sessionSortKey(key: "k", session: s, pinnedSessions: [], championSession: "k")
         let pinned = sessionSortKey(key: "k", session: s, pinnedSessions: ["k"])
         let attention = sessionSortKey(key: "k", session: session(status: "waiting"), pinnedSessions: [])
         let running = sessionSortKey(key: "k", session: s, pinnedSessions: [])
 
-        #expect(pinned.0 == 0)
-        #expect(attention.0 == 1)
-        #expect(running.0 == 2)
+        #expect(champion.0 == 0)
+        #expect(pinned.0 == 1)
+        #expect(attention.0 == 2)
+        #expect(running.0 == 3)
+    }
+
+    @Test("Champion outranks pinned and waiting")
+    func championOutranksAll() {
+        var items = [
+            (key: "champ", value: session(status: "running")),
+            (key: "pinned", value: session(status: "running")),
+            (key: "waiting", value: session(status: "waiting")),
+        ]
+        items = sortedByPriority(items, pinnedSessions: ["pinned"], championSession: "champ")
+        #expect(items.map(\.key) == ["champ", "pinned", "waiting"])
     }
 }

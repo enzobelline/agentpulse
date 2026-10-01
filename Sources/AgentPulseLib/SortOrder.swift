@@ -1,25 +1,47 @@
 import Foundation
 
-/// Three-tier priority: pinned first, then attention-needing unpinned, then running unpinned.
-public func sessionSortKey(key: String, session s: Session, pinnedSessions: [String]) -> (Int, TimeInterval) {
+/// Row priority for the popover list.
+///
+/// Tiers, high → low:
+///   0. Champion — single user-focused session beats everything.
+///   1. Pinned (unless it's the champion, already in tier 0).
+///   2. Needs-attention: `status == "waiting" || "done"`.
+///   3. Running.
+///
+/// The second component is a timestamp tiebreaker: needs-attention tiers
+/// sort by `updatedAt` (oldest first — longest unanswered climbs); running
+/// sessions sort by start time.
+public func sessionSortKey(
+    key: String,
+    session s: Session,
+    pinnedSessions: [String],
+    championSession: String? = nil
+) -> (Int, TimeInterval) {
+    let isChampion = championSession == key
     let isPinned = pinnedSessions.contains(key)
     let needsAttention = s.status == "waiting" || s.status == "done"
     let tier: Int
-    if isPinned {
+    if isChampion {
         tier = 0
-    } else if needsAttention {
+    } else if isPinned {
         tier = 1
-    } else {
+    } else if needsAttention {
         tier = 2
+    } else {
+        tier = 3
     }
     let t = needsAttention ? s.updatedAt : (s.startedAt ?? s.updatedAt)
     return (tier, t)
 }
 
-/// Sort session pairs by priority: pinned, then needs-attention, then running.
-public func sortedByPriority(_ pairs: [(key: String, value: Session)], pinnedSessions: [String]) -> [(key: String, value: Session)] {
+/// Sort session pairs by priority: champion, pinned, needs-attention, running.
+public func sortedByPriority(
+    _ pairs: [(key: String, value: Session)],
+    pinnedSessions: [String],
+    championSession: String? = nil
+) -> [(key: String, value: Session)] {
     pairs.sorted {
-        sessionSortKey(key: $0.key, session: $0.value, pinnedSessions: pinnedSessions) <
-        sessionSortKey(key: $1.key, session: $1.value, pinnedSessions: pinnedSessions)
+        sessionSortKey(key: $0.key, session: $0.value, pinnedSessions: pinnedSessions, championSession: championSession) <
+        sessionSortKey(key: $1.key, session: $1.value, pinnedSessions: pinnedSessions, championSession: championSession)
     }
 }
