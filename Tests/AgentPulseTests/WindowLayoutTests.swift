@@ -219,6 +219,26 @@ struct WindowLayoutTests {
         #expect(ttys.count == 4)
     }
 
+    @Test("TileOrdering reports how many tileable sessions were dropped by the cap")
+    func ttysOrderingDroppedByCap() {
+        let sessions = (1...6).map { i in
+            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
+        }
+        let ordering = orderedTileOrdering(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
+        #expect(ordering.ttys.count == 4)
+        #expect(ordering.droppedByCap == 2)
+    }
+
+    @Test("TileOrdering reports zero drops when all sessions fit")
+    func ttysOrderingNoDrops() {
+        let sessions = (1...3).map { i in
+            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
+        }
+        let ordering = orderedTileOrdering(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
+        #expect(ordering.ttys.count == 3)
+        #expect(ordering.droppedByCap == 0)
+    }
+
     @Test("Pinned breaks ties within a triage tier")
     func ttysPriorityOrder() {
         let sessions = [

@@ -196,18 +196,34 @@ public func tileSortKey(
     return (tier, pinnedRank, t)
 }
 
-/// The unique, valid TTYs of the given sessions in triage order (see
-/// `tileSortKey`), truncated to `limit` (default 4) so tile layouts stay
-/// readable. `now` defaults to the current wall clock; pass it explicitly in
-/// tests for deterministic just-finished behavior.
-public func orderedTileTtys(
+/// Result of ordering sessions for tiling: `ttys` is the capped list (in
+/// triage order), `droppedByCap` is how many additional tileable sessions
+/// were elided because they didn't fit in the layout — surfaced to the UI
+/// so "4 tiled · 2 beyond cap" can be distinguished from "4 tiled · 2 on
+/// other Spaces" (AX-skipped).
+public struct TileOrdering: Equatable, Sendable {
+    public let ttys: [String]
+    public let droppedByCap: Int
+
+    public init(ttys: [String], droppedByCap: Int) {
+        self.ttys = ttys
+        self.droppedByCap = droppedByCap
+    }
+}
+
+/// Orders sessions for tiling. Returns the capped TTY list (triage order,
+/// see `tileSortKey`) and the count of sessions that would have been
+/// tileable but were dropped because they exceeded `limit`. `now` defaults
+/// to the current wall clock; pass it explicitly in tests for
+/// deterministic just-finished behavior.
+public func orderedTileOrdering(
     sessions: [(key: String, value: Session)],
     pinnedSessions: [String],
     championSession: String? = nil,
     now: TimeInterval? = nil,
     justFinishedWindow: TimeInterval = defaultJustFinishedWindow,
     limit: Int = defaultTileLimit
-) -> [String] {
+) -> TileOrdering {
     let clock = now ?? Date().timeIntervalSince1970
     let ordered = sessions.sorted {
         tileSortKey(
@@ -220,13 +236,30 @@ public func orderedTileTtys(
         )
     }
     var seen = Set<String>()
-    var ttys: [String] = []
+    var all: [String] = []
     for (_, session) in ordered {
         if let tty = session.tty?.trimmingCharacters(in: .whitespaces),
            isValidTTY(tty), seen.insert(tty).inserted {
-            ttys.append(tty)
-            if ttys.count >= limit { break }
+            all.append(tty)
         }
     }
-    return ttys
+    let capped = Array(all.prefix(limit))
+    return TileOrdering(ttys: capped, droppedByCap: all.count - capped.count)
+}
+
+/// Back-compat wrapper that only returns the capped TTY list. New callers
+/// should use `orderedTileOrdering` to also surface the cap-drop count.
+public func orderedTileTtys(
+    sessions: [(key: String, value: Session)],
+    pinnedSessions: [String],
+    championSession: String? = nil,
+    now: TimeInterval? = nil,
+    justFinishedWindow: TimeInterval = defaultJustFinishedWindow,
+    limit: Int = defaultTileLimit
+) -> [String] {
+    orderedTileOrdering(
+        sessions: sessions, pinnedSessions: pinnedSessions,
+        championSession: championSession, now: now,
+        justFinishedWindow: justFinishedWindow, limit: limit
+    ).ttys
 }

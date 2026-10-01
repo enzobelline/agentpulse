@@ -136,6 +136,9 @@ struct PopoverContentView: View {
                                     actions: actions,
                                     spinnerIdx: spinnerIdx,
                                     isPinned: store.settings.pinnedSessions.contains(key),
+                                    isChampion: store.settings.championSession == key,
+                                    hasOtherChampion: store.settings.championSession != nil
+                                        && store.settings.championSession != key,
                                     tick: tick,
                                     isEditing: editingSessionId == key,
                                     onStartEdit: { editingSessionId = key },
@@ -149,9 +152,9 @@ struct PopoverContentView: View {
                                     onCancelEdit: { editingSessionId = nil },
                                     dismiss: dismiss
                                 )
-                                // Force a fresh view identity when status changes
-                                // so in-place mutations to Session actually re-render.
-                                .id("\(key):\(session.status)")
+                                // Force a fresh view identity when status or champion
+                                // state changes so in-place mutations re-render.
+                                .id("\(key):\(session.status):\(store.settings.championSession == key)")
                                 Divider().padding(.horizontal, 16).opacity(0.5)
                             }
                         }
@@ -196,8 +199,8 @@ struct PopoverContentView: View {
 
                     if actions.hasTileableSessions {
                         FooterButton(title: "Tile Windows") {
-                            actions.tileSessionWindows { tiled, skipped, errorMessage in
-                                showTileSummary(tiled: tiled, skipped: skipped, errorMessage: errorMessage)
+                            actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
+                                showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
                             }
                         }
                     }
@@ -242,16 +245,23 @@ struct PopoverContentView: View {
 
     // MARK: - Tile feedback
 
-    private func showTileSummary(tiled: Int, skipped: Int, errorMessage: String?) {
+    private func showTileSummary(tiled: Int, skipped: Int, droppedByCap: Int, errorMessage: String?) {
         let text: String
         if let errorMessage {
             text = errorMessage
         } else if tiled == 0 {
-            text = skipped > 0 ? "No windows on this Space" : "No windows found"
-        } else if skipped > 0 {
-            text = "Tiled \(tiled) · \(skipped) on other Spaces"
+            if skipped > 0 {
+                text = "No windows on this Space"
+            } else if droppedByCap > 0 {
+                text = "\(droppedByCap) beyond cap"
+            } else {
+                text = "No windows found"
+            }
         } else {
-            text = "Tiled \(tiled)"
+            var parts = ["Tiled \(tiled)"]
+            if skipped > 0 { parts.append("\(skipped) on other Spaces") }
+            if droppedByCap > 0 { parts.append("\(droppedByCap) beyond cap") }
+            text = parts.joined(separator: " · ")
         }
         tileSummaryGeneration += 1
         let generation = tileSummaryGeneration
@@ -357,6 +367,8 @@ struct SessionRowView: View {
     let actions: SessionActions
     var spinnerIdx: Int = 0
     var isPinned: Bool = false
+    var isChampion: Bool = false
+    var hasOtherChampion: Bool = false
     var tick: Int = 0  // triggers duration recalculation
     var isEditing: Bool = false
     var onStartEdit: () -> Void = {}
@@ -385,6 +397,12 @@ struct SessionRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
+                    if isChampion {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.yellow)
+                            .help("Focused session — ranks above everything in rows and tiling")
+                    }
                     if isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 9))
@@ -495,7 +513,7 @@ struct SessionRowView: View {
 
             Divider()
 
-            Button(actions.isChampion(key: key) ? "Clear Focus" : "Focus Session") {
+            Button(focusMenuLabel) {
                 actions.toggleChampion(key: key)
             }
 
@@ -542,6 +560,11 @@ struct SessionRowView: View {
         case "done":    return Constants.iconDone
         default:        return Constants.iconSleeping
         }
+    }
+
+    private var focusMenuLabel: String {
+        if isChampion { return "Clear Focus" }
+        return hasOtherChampion ? "Focus Session (replaces current)" : "Focus Session"
     }
 
     private var statusColor: Color {

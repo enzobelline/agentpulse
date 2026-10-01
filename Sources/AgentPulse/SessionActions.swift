@@ -131,21 +131,28 @@ final class SessionActions {
     /// order: waiting sessions top-left, then done, then running — the grid
     /// reads as "what demands me most". Re-clicking Tile re-sorts by the
     /// current statuses. `completion` receives (tiled, skipped, errorMessage).
-    func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, String?) -> Void) {
+    /// `completion` receives (tiled, skippedByAX, droppedByCap, errorMessage):
+    /// - tiled: windows actually moved
+    /// - skippedByAX: windows seen by Terminal but not vended by AX (other Space)
+    /// - droppedByCap: sessions beyond the tile cap and never asked to tile
+    /// - errorMessage: non-nil when the Terminal query itself failed
+    func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void) {
         WindowControl.withAccessibility({ [weak self] in
             guard let self else { return }
-            let ttys = orderedTileTtys(
+            let ordering = orderedTileOrdering(
                 sessions: self.store.sessions.map { $0 },
                 pinnedSessions: self.store.settings.pinnedSessions,
                 championSession: self.store.settings.championSession
             )
-            guard !ttys.isEmpty else {
-                completion(0, 0, nil)
+            guard !ordering.ttys.isEmpty else {
+                completion(0, 0, ordering.droppedByCap, nil)
                 return
             }
-            WindowControl.tileTerminalWindows(ttys: ttys, completion: completion)
+            WindowControl.tileTerminalWindows(ttys: ordering.ttys) { tiled, skipped, error in
+                completion(tiled, skipped, ordering.droppedByCap, error)
+            }
         }, onUnavailable: {
-            completion(0, 0, "Accessibility permission needed")
+            completion(0, 0, 0, "Accessibility permission needed")
         })
     }
 
