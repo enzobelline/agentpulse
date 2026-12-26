@@ -22,6 +22,9 @@ final class SessionStore {
     private var dispatchSource: DispatchSourceFileSystemObject?
     private var refreshTimer: Timer?
     private var lastMtime: TimeInterval = 0
+    @ObservationIgnored private var permissionWatch = PermissionWatch()
+    @ObservationIgnored private let claudePoller = ClaudeStatusPoller()
+    @ObservationIgnored private var lastPermissionCheck = Date.distantPast
 
     // MARK: - Load
 
@@ -88,6 +91,48 @@ final class SessionStore {
         if session.contextPct == pct { return }
         session.contextPct = pct
         sessions[sessionId] = session
+        delegate?.sessionStoreDidUpdate()
+    }
+
+    /// While a session awaits permission, ask Claude whether the user has
+    /// answered yet. No hook fires for that.
+    private func checkPendingPermissions() {
+        let checked = permissionWatch.sessionsToCheck(sessions)
+        guard !checked.isEmpty else { return }
+        // Once approved, the only thing left to spot is another queued prompt,
+        // so a long-running tool is checked less often.
+        let anyWaiting = checked.keys.contains { sessions[$0]?.status == "waiting" }
+        guard anyWaiting || Date().timeIntervalSince(lastPermissionCheck) >= 3 else { return }
+        lastPermissionCheck = Date()
+        claudePoller.poll { [weak self] states in
+            guard let self else { return }
+            let changes = self.permissionWatch.changes(sessions: self.sessions, checked: checked, states: states)
+            if !changes.isEmpty { self.applyStatusChanges(changes) }
+        }
+    }
+
+    /// Applies statuses learned from Claude rather than from a hook. Memory is
+    /// updated too, so the reload doesn't alert the user to their own answer.
+    private func applyStatusChanges(_ changes: [String: String]) {
+        let now = Date().timeIntervalSince1970
+        withFileLock {
+            var data = readCurrentFile()
+            var changed = false
+            for (key, status) in changes {
+                // Skip if a hook got there first
+                guard var session = data.sessions[key], session.updatedAt == sessions[key]?.updatedAt else { continue }
+                session.status = status
+                session.updatedAt = now
+                if status == "done" {
+                    session.pendingPermissions = nil
+                    session.openTools = nil
+                }
+                data.sessions[key] = session
+                sessions[key] = session
+                changed = true
+            }
+            if changed { writeFile(data) }
+        }
         delegate?.sessionStoreDidUpdate()
     }
 
@@ -257,6 +302,7 @@ final class SessionStore {
                 self?.checkForFileChanges()
                 self?.reapStaleSessions()
                 self?.clearExpiredSessions()
+                self?.checkPendingPermissions()
                 self?.delegate?.sessionStoreDidUpdate()
             }
         }
@@ -347,6 +393,7 @@ final class SessionStore {
             if mtime != lastMtime {
                 lastMtime = mtime
                 loadStatus()
+                checkPendingPermissions()
                 delegate?.sessionStoreDidUpdate()
             }
         } catch {

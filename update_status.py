@@ -3,6 +3,7 @@
 
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import re
@@ -662,6 +663,83 @@ def extract_prompt_summary(stdin_data):
     return truncated + "…"
 
 
+MAX_OPEN_TOOLS = 50
+# Tool calls Claude makes together start within moments of each other. A later
+# PreToolUse from the same agent means it has moved on to a new step.
+SAME_BATCH_SECONDS = 2.0
+
+
+def _tool_call(stdin_data, now):
+    """Describe the tool call in a hook payload, for matching across events."""
+    raw = json.dumps(stdin_data.get("tool_input"), sort_keys=True, default=str)
+    return {
+        "id": str(stdin_data.get("tool_use_id") or ""),
+        "agent": str(stdin_data.get("agent_id") or ""),
+        "tool": str(stdin_data.get("tool_name") or ""),
+        "input": hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:12],
+        "at": now,
+    }
+
+
+def _find_call(calls, call):
+    """Find `call` in `calls`: by ID, else same input, else same agent and tool."""
+    if call["id"]:
+        for c in calls:
+            if c.get("id") == call["id"]:
+                return c
+    same_tool = [c for c in calls
+                 if (c.get("agent"), c.get("tool")) == (call["agent"], call["tool"])
+                 and not (c.get("id") and call["id"])]
+    for c in same_tool:
+        if c.get("input") == call["input"]:
+            return c
+    return same_tool[-1] if same_tool else None
+
+
+def track_permissions(session, status, stdin_data, now):
+    """Return the status to show, remembering which tool calls await approval.
+
+    Claude can run tools side by side (subagents especially), so a tool event
+    only ends "waiting" if it belongs to the call that asked. No hook fires on
+    approval; the Swift app covers that by asking Claude (PermissionWatch).
+    """
+    event = stdin_data.get("hook_event_name")
+    open_tools = session.get("open_tools") or []
+    pending = session.get("pending_permissions") or []
+
+    if event in ("PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+        call = _tool_call(stdin_data, now)
+        if event == "PreToolUse":
+            open_tools = (open_tools + [call])[-MAX_OPEN_TOOLS:]
+            pending = [p for p in pending
+                       if p.get("agent") != call["agent"]
+                       or now - p.get("at", 0) <= SAME_BATCH_SECONDS]
+        elif event == "PermissionRequest":
+            # This payload has no tool_use_id, so take it from the PreToolUse
+            # that came just before, skipping calls already waiting.
+            waiting_ids = {p.get("id") for p in pending}
+            opened = _find_call([t for t in open_tools if t.get("id") not in waiting_ids], call)
+            if opened:
+                call["id"] = opened.get("id", "")
+            pending = pending + [call]
+        else:
+            open_tools = [t for t in open_tools if t.get("id") != call["id"]]
+            finished = _find_call(pending, call)
+            pending = [p for p in pending if p is not finished]
+        if event != "PermissionRequest" and pending and session.get("status") in ("waiting", "running"):
+            status = session["status"]
+    else:
+        # A new prompt, a finished turn or a restart: nothing is pending.
+        open_tools, pending = [], []
+
+    for key, calls in (("open_tools", open_tools), ("pending_permissions", pending)):
+        if calls:
+            session[key] = calls
+        else:
+            session.pop(key, None)
+    return status
+
+
 def update_status(status, summary=None, stdin_data=None):
     """Update the status for the current session (keyed by session_id)."""
     if stdin_data is None:
@@ -741,8 +819,14 @@ def update_status(status, summary=None, stdin_data=None):
                 if "directory" not in session or "/.claude/worktrees/agent-" not in cwd:
                     session["directory"] = cwd
                     session["name"] = name
+                now = time.time()
+                status = track_permissions(session, status, stdin_data, now)
+                still_waiting = (status == "waiting" and session.get("status") == "waiting"
+                                 and stdin_data.get("hook_event_name") != "PermissionRequest")
                 session["status"] = status
-                session["updated_at"] = time.time()
+                # Unrelated tool events don't reset how long a session has waited
+                if not still_waiting or "updated_at" not in session:
+                    session["updated_at"] = now
                 session["pid"] = pid
                 if tty_path:
                     session["tty"] = tty_path

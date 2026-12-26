@@ -190,9 +190,9 @@ No test artifacts persist on disk. The OS temp directory provides additional cle
 ```
 SessionStart      → "running"     (session appears in menubar)
 UserPromptSubmit  → "running"     (captures user prompt as summary)
-PreToolUse        → "running"     (clears stale "waiting" before tool execution)
+PreToolUse        → "running"     (fires before any permission prompt)
 PostToolUse       → "running"     (captures tool activity)
-PostToolUseFailure→ "running"     (clears "waiting" after tool failure)
+PostToolUseFailure→ "running"     (ends "waiting" if this tool asked)
 PermissionRequest → "waiting"     (notification sent)
 Stop              → "done"        (notification sent, session still alive in terminal)
   ↕ user types another prompt → back to "running"
@@ -398,31 +398,22 @@ Split into two steps:
 
 macOS setting must be ON: System Settings -> Desktop & Dock -> Mission Control -> "When switching to an application, switch to a Space with open windows"
 
-## Stuck "Waiting" Status Fix
+## When "Waiting" Ends
 
-### Problem
-
-Menubar showed "waiting" when Claude was actually running normally.
-
-### Root cause
-
-Two missing hooks in the event chain:
+Claude Code fires hooks in this order (observed on 2.1.356):
 
 ```
-PermissionRequest → "waiting"
-[user approves]
-[tool executes — status STUCK on "waiting"]
-PostToolUse → "running"       ← only fires on SUCCESS
-PostToolUseFailure → ???      ← NO HOOK — status stays "waiting"
+PreToolUse → PermissionRequest → [user answers: no hook] → [tool runs] → PostToolUse
 ```
 
-### Fix
+`PreToolUse` fires *before* the prompt, so it can't signal approval. Two mechanisms cover the gap:
 
-Added two hooks:
-- `PreToolUse → running` — fires before every tool, clears stale "waiting"
-- `PostToolUseFailure → running` — fires on tool failure, clears "waiting"
+1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. A new prompt or a finished turn clears everything, and so does the same agent starting another tool more than 2 seconds later (the earlier call was denied).
+2. **Asking Claude (`PermissionWatch` and `ClaudeStatusPoller`).** While a prompt is outstanding, the app runs `claude agents --json` (about 40 ms) every second, or every 3 seconds once approved. After Claude has reported "waiting", "busy" means approved and "idle" means dismissed. "Busy" is ignored until then, because some hosts may not report prompts.
 
-Shadow file writes skip these high-frequency events (no history data to record).
+If `claude` isn't in a standard install location, or the command fails, the app relies on the hooks alone: an approved tool then shows "waiting" until it finishes.
+
+Shadow file writes skip tool events (no history data to record).
 
 ## Menu Animation While Open
 

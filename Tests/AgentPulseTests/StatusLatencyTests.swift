@@ -188,7 +188,7 @@ struct StatusLatencyTests {
         let t2 = detectStatusTransitions(old: poll2, new: poll3)
         #expect(t2.isEmpty) // no new transition
 
-        // User finally approves, PreToolUse fires
+        // User finally approves; the app learns it from `claude agents --json`
         let poll4 = ["s1": session(status: "running", updatedAt: 1004)]
         let t3 = detectStatusTransitions(old: poll3, new: poll4)
         #expect(t3.count == 1)

@@ -2,6 +2,24 @@ import Foundation
 
 // MARK: - JSON Models
 
+/// A tool call tracked by update_status.py to tell which one awaits approval.
+/// Swift only carries these through when it rewrites the status file.
+public struct ToolCall: Codable, Equatable, Sendable {
+    public var id: String
+    public var agent: String
+    public var tool: String
+    public var input: String
+    public var at: TimeInterval
+
+    public init(id: String, agent: String = "", tool: String, input: String = "", at: TimeInterval) {
+        self.id = id
+        self.agent = agent
+        self.tool = tool
+        self.input = input
+        self.at = at
+    }
+}
+
 public struct Session: Codable {
     public var directory: String?
     public var name: String
@@ -19,6 +37,8 @@ public struct Session: Codable {
     public var keywords: [String]?
     public var promptTimeline: [String]?
     public var contextPct: Double?
+    public var openTools: [ToolCall]?
+    public var pendingPermissions: [ToolCall]?
 
     public enum CodingKeys: String, CodingKey {
         case directory
@@ -37,6 +57,8 @@ public struct Session: Codable {
         case keywords
         case promptTimeline = "prompt_timeline"
         case contextPct = "context_pct"
+        case openTools = "open_tools"
+        case pendingPermissions = "pending_permissions"
     }
 
     public init(directory: String? = nil, name: String, status: String, updatedAt: TimeInterval, startedAt: TimeInterval? = nil, summary: String? = nil, sequenceNum: Int? = nil, pid: Int? = nil, symbol: String? = nil, activity: String? = nil, tty: String? = nil, lastMessage: String? = nil, displayName: String? = nil, keywords: [String]? = nil, contextPct: Double? = nil) {

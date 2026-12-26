@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- "Waiting" now ends as soon as you answer a permission prompt, instead of when
+  the approved tool finishes. Dismissing a prompt with Esc no longer leaves the
+  session stuck on "waiting".
+- A session keeps showing "waiting" while a prompt is open, even if other tools
+  or subagents in the same session finish in the meantime.
 - Auto-clear no longer removes pinned or renamed sessions that are still open.
   Clearing them discarded the pin and the custom name.
 - Context % could display impossible values (>100%) for Claude 5-era sessions:
