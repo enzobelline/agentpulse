@@ -71,7 +71,7 @@ private extension AXUIElement {
 
 // MARK: - Window element (slimmed-down port of Rectangle's AccessibilityElement)
 
-final class WindowElement {
+final class WindowElement: Equatable {
     private let element: AXUIElement
 
     init(_ element: AXUIElement) {
@@ -144,8 +144,8 @@ final class WindowElement {
         }
     }
 
-    func isSameElement(as other: WindowElement) -> Bool {
-        CFEqual(element, other.element)
+    static func == (lhs: WindowElement, rhs: WindowElement) -> Bool {
+        CFEqual(lhs.element, rhs.element)
     }
 }
 
@@ -282,52 +282,31 @@ enum WindowControl {
         return (NSScreen.main?.visibleFrame).map(flipped) ?? candidates.first
     }
 
-    private static func approxEqual(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 2) -> Bool {
-        abs(a.minX - b.minX) < tolerance && abs(a.minY - b.minY) < tolerance
-            && abs(a.width - b.width) < tolerance && abs(a.height - b.height) < tolerance
-    }
-
     // MARK: Layout history (Rectangle's restore concept)
 
-    /// Frames of the windows touched by the last snap/tile, so one bad click
-    /// is reversible. `lastApplied` remembers what the last action set, so
-    /// repeating an action (double-click Tile, re-snap) does NOT overwrite
-    /// the user's original layout with an already-arranged one.
-    private static var lastLayout: [(window: WindowElement, frame: CGRect)] = []
-    private static var lastApplied: [(window: WindowElement, frame: CGRect)] = []
+    /// Where the user had each window before a snap/tile moved it, so one bad
+    /// click is reversible. The rules live in LayoutHistory (AgentPulseLib).
+    private static var layoutHistory = LayoutHistory<WindowElement>()
 
-    static var canRestoreLayout: Bool { !lastLayout.isEmpty }
-
-    /// Records an action's before/after frames. If every window is still
-    /// where the previous action put it, the saved "original" layout is kept
-    /// — the user's real arrangement predates the previous action.
-    private static func recordAction(
-        previous: [(window: WindowElement, frame: CGRect)],
-        applied: [(window: WindowElement, frame: CGRect)]
-    ) {
-        let stillInLastApplied = !lastApplied.isEmpty && !lastLayout.isEmpty
-            && previous.allSatisfy { entry in
-                lastApplied.contains {
-                    $0.window.isSameElement(as: entry.window) && approxEqual($0.frame, entry.frame)
-                }
-            }
-        if !stillInLastApplied {
-            lastLayout = previous
-        }
-        lastApplied = applied
-        WindowLayoutState.shared.canRestore = canRestoreLayout
+    private static func recordAction(_ moves: [LayoutHistory<WindowElement>.Move]) {
+        layoutHistory.record(moves)
+        WindowLayoutState.shared.canRestore = layoutHistory.canRestore
     }
 
+    /// Switches between the user's layout and the arranged one.
     static func restoreLastLayout() {
-        // Drop windows that no longer exist; re-snapshot current frames so
-        // Restore toggles between the two layouts instead of one-shotting.
-        let layout = lastLayout.filter { !$0.window.frame.isNull }
-        lastLayout = layout.map { ($0.window, $0.window.frame) }
-        lastApplied = layout
-        for entry in layout {
-            entry.window.setFrame(entry.frame)
-        }
-        WindowLayoutState.shared.canRestore = canRestoreLayout
+        layoutHistory.restore(
+            currentFrame: { window in
+                let frame = window.frame
+                return frame.isNull ? nil : frame
+            },
+            setFrame: { window, frame in
+                window.setFrame(frame)
+                let actual = window.frame
+                return actual.isNull ? frame : actual
+            }
+        )
+        WindowLayoutState.shared.canRestore = layoutHistory.canRestore
         terminalApp?.activate()
     }
 
@@ -343,7 +322,7 @@ enum WindowControl {
         // asked for — Terminal quantizes resizes to its character-cell grid
         // (verified live: requested 756x894, got 755x880), and the repeat-
         // action guard compares against real frames.
-        recordAction(previous: [(window, current)], applied: [(window, window.frame)])
+        recordAction([.init(window: window, before: current, after: window.frame)])
         terminalApp?.activate()
     }
 
@@ -445,7 +424,7 @@ enum WindowControl {
                 if let plannedId = planned.windowId, let axId = ax.id {
                     return plannedId == axId
                 }
-                return !ax.frame.isNull && approxEqual(ax.frame, planned.frame)
+                return !ax.frame.isNull && framesMatch(ax.frame, planned.frame)
             }
             guard let match else {
                 // Terminal sees the window but AX doesn't — usually another
@@ -453,7 +432,7 @@ enum WindowControl {
                 skipped += 1
                 continue
             }
-            if !(targets.contains { $0.window.isSameElement(as: match.element) }) {
+            if !(targets.contains { $0.window == match.element }) {
                 targets.append((match.element, match.frame))
             }
         }
@@ -471,10 +450,9 @@ enum WindowControl {
         // Applied frames are read back after setting: Terminal quantizes
         // resizes to its character-cell grid, and the repeat-action guard
         // compares against the frames windows really have.
-        recordAction(
-            previous: targets,
-            applied: targets.map { ($0.window, $0.window.frame) }
-        )
+        recordAction(targets.map {
+            .init(window: $0.window, before: $0.frame, after: $0.window.frame)
+        })
         terminalApp?.activate()
         completion(targets.count, skipped, nil)
     }

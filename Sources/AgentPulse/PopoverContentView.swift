@@ -205,18 +205,21 @@ struct PopoverContentView: View {
                         }
                     }
 
-                    if layoutState.canRestore {
-                        FooterButton(title: "Restore Layout") {
-                            actions.restoreWindowLayout()
-                        }
-                    }
+                }
 
-                    if let tileSummary {
-                        Text(tileSummary)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .transition(.opacity)
+                // Outside the sessions check: windows stay arranged after
+                // their sessions end, so the way back must stay too.
+                if layoutState.canRestore {
+                    FooterButton(title: "Restore Layout") {
+                        actions.restoreWindowLayout()
                     }
+                }
+
+                if let tileSummary {
+                    Text(tileSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
                 }
 
                 Spacer()

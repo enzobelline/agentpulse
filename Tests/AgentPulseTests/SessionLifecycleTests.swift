@@ -166,6 +166,34 @@ struct SessionLifecycleTests {
         #expect(expired.isEmpty)
     }
 
+    @Test("Pinned, focused and renamed sessions are never auto-cleared")
+    func ttlKeepsUserMarkedSessions() {
+        let now: TimeInterval = 100_000
+        var renamed = Session(name: "a", status: "done", updatedAt: 0)
+        renamed.displayName = "My session"
+        var emptyName = Session(name: "a", status: "done", updatedAt: 0)
+        emptyName.displayName = ""
+        let sessions: [String: Session] = [
+            "pinned": Session(name: "a", status: "done", updatedAt: 0),
+            "focused": Session(name: "a", status: "done", updatedAt: 0),
+            "renamed": renamed,
+            "empty_name": emptyName,
+            "plain": Session(name: "a", status: "done", updatedAt: 0),
+        ]
+        let expired = Set(expiredSessionKeys(
+            sessions, ttlMinutes: 5, now: now,
+            pinnedSessions: ["pinned"], championSession: "focused"
+        ))
+        #expect(expired == ["plain", "empty_name"])
+    }
+
+    @Test("A pinned session is still removed once its process exits")
+    func pinnedDeadSessionIsReaped() {
+        var dead = Session(name: "a", status: "done", updatedAt: 0, pid: 999_999)
+        dead.displayName = "My session"
+        #expect(reapStaleSessions(["s1": dead]).isEmpty)
+    }
+
     @Test("Mixed sessions: only done past TTL expired")
     func ttlMixedSessions() {
         let now: TimeInterval = 100_000

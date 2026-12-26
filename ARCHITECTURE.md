@@ -152,6 +152,14 @@ AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 
 The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows".
 
+### Snap, tile and restore
+
+- **Private API:** `WindowControl.swift` calls `_AXUIElementGetWindow` (HIServices, undocumented) to get an AX window's CGWindowID, the same technique Rectangle uses. When it returns no id, windows are matched by frame instead.
+- **Tile order** (`tileSortKey`): focused session, waiting, finished in the last 30 seconds, older done, running. Pinned breaks ties within a tier.
+- **Tile cap** (`defaultTileLimit`, 4): applied to session TTYs before windows are deduplicated, so several tracked tabs in one window each use a slot.
+- **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Restore switches between the two layouts. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
+- **Focus Session** (`champion_session` in settings; "champion" in code): at most one session. It ranks first in the list and when tiling, and ends when cleared, replaced, dismissed, or the session exits.
+
 These are distinct from **terminal-notifier** which handles desktop notifications (banners). terminal-notifier and AppleScript serve completely different purposes:
 - terminal-notifier → push notification banners to Notification Center
 - AppleScript → control Terminal.app windows programmatically
@@ -266,6 +274,10 @@ The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`:
 Previously, "done" sessions with dead PIDs were kept indefinitely, requiring manual dismiss or TTL expiry. Now they auto-vanish.
 
 **Caveat:** `os.getppid()` captures the Claude CLI's PID, but after Claude exits, the parent shell process may keep the same PID alive. In practice, PID recycling and shell exit cause the reaper to eventually clean up, but some sessions may persist slightly longer than expected.
+
+### Auto-clear
+
+`expiredSessionKeys` removes "done" sessions older than the auto-clear TTL (5 minutes by default), even if Claude is still open; the row returns on the next prompt. Pinned, focused and renamed sessions are exempt, because removing the row would discard those choices. The dead PID reaper still removes them when Claude exits.
 
 ### Worktree session grouping
 

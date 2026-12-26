@@ -63,10 +63,14 @@ Sessions needing attention (waiting/done) float to the top.
 - **One-Click Worktree** — create a sibling git worktree from any session's submenu
 - **Worktree Lineage** — worktree sessions display as `falcon → myproject`
 - **Pin Sessions** — pin important sessions so they always show
+- **Focus Session** — right-click one session to rank it above everything else in the list and when tiling
+- **Tile Windows** — arrange up to four session windows in a grid, in order of need: focused, waiting, done, then running
+- **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
+- **Restore Layout** — put windows back where they were before a snap or tile; click again to switch back
 - **Session History** — last 50 closed sessions with searchable history and one-click resume
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary
-- **Auto-Clear** — done sessions auto-remove after a configurable TTL
+- **Auto-Clear** — done sessions auto-remove after a configurable TTL; pinned, focused and renamed sessions stay until they exit
 - **Configurable Sounds** — per-event sound picker (hover to preview)
 - **Single Instance** — duplicate processes detected and prevented automatically
 - **Report a Bug** — Settings tab links straight to the GitHub issue tracker
@@ -110,6 +114,11 @@ Keys are matched as substrings of the model ID (longest match wins), so both exa
 **Global hotkey not working:**
 - System Settings -> Privacy & Security -> Accessibility -> Toggle AgentPulse on
 - After granting permission, restart AgentPulse for the hotkey to register
+
+**Tile or snap doesn't move windows:**
+- Both need the Accessibility and Automation permissions (System Settings -> Privacy & Security)
+- Only windows on the current Space can be tiled; the footer shows how many were skipped
+- Tiling stops at four sessions; the footer shows how many were "beyond cap"
 
 **Automation permission not granted:**
 - System Settings -> Privacy & Security -> Automation -> Allow AgentPulse to control Terminal.app

@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Auto-clear no longer removes pinned or renamed sessions that are still open.
+  Clearing them discarded the pin and the custom name.
 - Context % could display impossible values (>100%) for Claude 5-era sessions:
   the model-to-window mapping predated the Claude 5 family, and API-generated
   `<synthetic>` transcript lines were counted as real turns. Windows are now
@@ -26,6 +28,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   for recent sessions were previously computed at outdated Opus rates.
 
 ### Added
+- Snap a session's Terminal window to a half of the screen, maximize it or
+  center it, from the session's right-click menu.
+- Tile Windows arranges up to four session windows in a grid, in order of need:
+  focused, waiting, done, then running.
+- Restore Layout puts windows back where they were before a snap or tile, and
+  switches back when clicked again.
+- Focus Session ranks one session above all others in the list and when tiling.
+- Snapping and tiling use the Accessibility permission, which previously only
+  the global hotkey needed, plus Automation access to Terminal.
 - Optional `~/.claude/agentpulse-config.json` for overriding context-window
   sizes per model (substring-matched, longest key wins), honored by both the
   hook script and the live transcript watcher. Documented in the README.

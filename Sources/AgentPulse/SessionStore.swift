@@ -91,9 +91,16 @@ final class SessionStore {
         delegate?.sessionStoreDidUpdate()
     }
 
-    /// Remove done sessions that have exceeded the auto-clear TTL.
+    /// Remove done sessions that have exceeded the auto-clear TTL, except
+    /// ones the user pinned, focused or renamed.
     func clearExpiredSessions() {
-        let keys = AgentPulseLib.expiredSessionKeys(sessions, ttlMinutes: settings.autoClearAfterMinutes, now: Date().timeIntervalSince1970)
+        let keys = AgentPulseLib.expiredSessionKeys(
+            sessions,
+            ttlMinutes: settings.autoClearAfterMinutes,
+            now: Date().timeIntervalSince1970,
+            pinnedSessions: settings.pinnedSessions,
+            championSession: settings.championSession
+        )
         guard !keys.isEmpty else { return }
         removeSessions(keys)
     }

@@ -76,13 +76,24 @@ public func wouldDetectChange(lastSeenMtime: TimeInterval, currentMtime: TimeInt
 // MARK: - TTL Expiry
 
 /// Returns keys of "done" sessions whose updatedAt is older than the TTL.
+/// Sessions the user marked (pinned, focused or renamed) never expire:
+/// clearing one would discard that choice while Claude is still open. They
+/// still go away when their process exits (see `reapStaleSessions`).
 /// Pure function — no side effects, caller handles removal.
-public func expiredSessionKeys(_ sessions: [String: Session], ttlMinutes: Int, now: TimeInterval) -> [String] {
+public func expiredSessionKeys(
+    _ sessions: [String: Session],
+    ttlMinutes: Int,
+    now: TimeInterval,
+    pinnedSessions: [String] = [],
+    championSession: String? = nil
+) -> [String] {
     guard ttlMinutes > 0 else { return [] }
     let ttlSeconds = TimeInterval(ttlMinutes * 60)
     return sessions.compactMap { (key, session) -> String? in
         guard session.status == "done" else { return nil }
         guard now - session.updatedAt >= ttlSeconds else { return nil }
+        guard key != championSession, !pinnedSessions.contains(key) else { return nil }
+        guard session.displayName?.isEmpty ?? true else { return nil }
         return key
     }
 }

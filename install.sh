@@ -237,9 +237,9 @@ echo
 echo "You should see ○ in your menubar."
 echo
 echo "Permissions (macOS will prompt on first use):"
-echo "  • Accessibility: Required for global keyboard shortcut (Ctrl+Option+A)"
+echo "  • Accessibility: Required for the global shortcut (Ctrl+Option+A) and for snapping/tiling Terminal windows"
 echo "    System Settings → Privacy & Security → Accessibility → toggle AgentPulse on"
-echo "  • Automation → Terminal: Required for 'Attach to Session' and 'Open New Session'"
+echo "  • Automation → Terminal: Required for 'Attach to Session', 'Open New Session' and snapping/tiling"
 echo "    If not prompted, go to: System Settings → Privacy & Security → Automation"
 echo "    and allow AgentPulse to control Terminal.app."
 echo "  • Notifications: Allow when prompted for desktop notification banners."

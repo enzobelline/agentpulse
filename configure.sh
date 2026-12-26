@@ -199,8 +199,8 @@ echo
 echo "You should see ○ in your menubar."
 echo
 echo "First-run permissions (macOS will prompt as you use each feature):"
-echo "  • Accessibility    — global hotkey (Ctrl+Option+A)"
-echo "  • Automation (Terminal) — 'Go to Terminal' and 'Open New Session'"
+echo "  • Accessibility    — global hotkey (Ctrl+Option+A), snapping and tiling windows"
+echo "  • Automation (Terminal) — 'Go to Terminal', 'Open New Session', snapping and tiling"
 echo "  • Notifications    — desktop banners"
 echo
 echo "Logs: tail -f /tmp/agentpulse.log"
