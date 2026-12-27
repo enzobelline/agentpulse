@@ -157,14 +157,41 @@ struct LayoutHistoryTests {
         #expect(desktop.frames["b"] == rect(20))
     }
 
-    @Test("An unrelated snap restores only that window")
-    func unrelatedSnap() {
+    @Test("Windows snapped one by one are all restored, and toggle back together")
+    func separateSnaps() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(["a": rect(1000)])
+        desktop.arrange(["b": rect(2000)])
+        desktop.arrange(["a": rect(500)])
+        let snapped = desktop.frames
+        desktop.restore()
+        #expect(desktop.frames == userLayout)
+        desktop.restore()
+        #expect(desktop.frames == snapped)
+    }
+
+    @Test("Moving a tiled window by hand and then snapping it still restores the others")
+    func snapAfterMovingTiledWindow() {
         var desktop = Desktop(userLayout)
         desktop.arrange(tiledAB)
-        desktop.arrange(["c": rect(3000)])
+        desktop.frames["a"] = rect(77)
+        desktop.arrange(["a": rect(500)])
         desktop.restore()
-        #expect(desktop.frames["c"] == rect(30))
-        #expect(desktop.frames["a"] == rect(1000))
+        #expect(desktop.frames["a"] == rect(77))
+        #expect(desktop.frames["b"] == rect(20))
+    }
+
+    @Test("A window moved by hand since an earlier snap is left where the user put it")
+    func olderWindowMovedByHand() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(["a": rect(1000)])
+        desktop.frames["a"] = rect(77)
+        desktop.arrange(["b": rect(2000)])
+        for expectedB in [rect(20), rect(2000)] {
+            desktop.restore()
+            #expect(desktop.frames["a"] == rect(77))
+            #expect(desktop.frames["b"] == expectedB)
+        }
     }
 
     @Test("Closed windows are dropped; the rest still restore")

@@ -52,7 +52,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   center it, from the session's right-click menu.
 - Tile Windows arranges up to four session windows in a grid, in order of need:
   focused, waiting, done, then running.
-- Restore Layout puts windows back where they were before a snap or tile, and
+- Restore Layout puts every snapped or tiled window back where it was, and
   switches back when clicked again.
 - Focus Session ranks one session above all others in the list and when tiling.
 - Snapping and tiling use the Accessibility permission, which previously only

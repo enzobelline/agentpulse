@@ -66,7 +66,7 @@ Sessions needing attention (waiting/done) float to the top.
 - **Focus Session** — right-click one session to rank it above everything else in the list and when tiling
 - **Tile Windows** — arrange up to four session windows in a grid, in order of need: focused, waiting, done, then running
 - **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
-- **Restore Layout** — put windows back where they were before a snap or tile; click again to switch back
+- **Restore Layout** — put every snapped or tiled window back where it was; click again to switch back
 - **Session History** — last 50 closed sessions with searchable history and one-click resume
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary

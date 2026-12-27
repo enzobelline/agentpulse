@@ -34,6 +34,8 @@ public struct LayoutHistory<Window: Equatable> {
         let window: Window
         var original: CGRect
         var arranged: CGRect
+        /// Moved by an earlier snap/tile, not the latest one.
+        var isOlder = false
     }
 
     private var entries: [Entry] = []
@@ -48,38 +50,42 @@ public struct LayoutHistory<Window: Equatable> {
     /// keeps its saved original; any other window's `before` frame is the
     /// user's own placement and becomes its original.
     ///
-    /// Windows from the previous action that this one didn't touch stay
-    /// restorable only if the two actions overlap. An unrelated action starts
-    /// a new history.
+    /// Windows moved by earlier actions stay restorable, so snapping several
+    /// one by one and then restoring brings them all back.
     public mutating func record(_ moves: [Move]) {
         guard !moves.isEmpty else { return }
         let previous = showingOriginals ? [] : entries
-        var continuesPrevious = false
 
         let moved = moves.map { move in
             let known = previous.first {
                 $0.window == move.window && framesMatch($0.arranged, move.before)
             }
-            if known != nil { continuesPrevious = true }
             return Entry(window: move.window, original: known?.original ?? move.before, arranged: move.after)
         }
-        let untouched = continuesPrevious
-            ? previous.filter { entry in !moves.contains { $0.window == entry.window } }
-            : []
+        let older = previous.filter { entry in !moves.contains { $0.window == entry.window } }
+            .map { entry in
+                var entry = entry
+                entry.isOlder = true
+                return entry
+            }
 
-        entries = moved + untouched
+        entries = moved + older
         showingOriginals = false
     }
 
     /// Switches every remembered window to its other layout. `currentFrame`
     /// returns nil for a window that no longer exists, which drops it.
     /// `setFrame` moves the window and returns the frame it ended up with.
+    ///
+    /// A window from an earlier action that the user has since moved by hand
+    /// is where they want it, so it is left there and forgotten.
     public mutating func restore(
         currentFrame: (Window) -> CGRect?,
         setFrame: (Window, CGRect) -> CGRect
     ) {
         entries = entries.compactMap { entry in
             guard let current = currentFrame(entry.window) else { return nil }
+            if !showingOriginals, entry.isOlder, !framesMatch(current, entry.arranged) { return nil }
             var entry = entry
             // Save the layout being left as it is now, so manual tweaks
             // survive a round trip.
