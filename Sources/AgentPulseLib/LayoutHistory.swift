@@ -22,11 +22,31 @@ public struct LayoutHistory<Window: Equatable> {
         public let window: Window
         public let before: CGRect
         public let after: CGRect
+        fileprivate var interrupted: Interruption?
 
         public init(window: Window, before: CGRect, after: CGRect) {
             self.window = window
             self.before = before
             self.after = after
+        }
+
+        /// A move that failed, leaving the window somewhere on the way to
+        /// `target` that couldn't be read.
+        public init(window: Window, before: CGRect, interruptedOnTheWayTo target: CGRect) {
+            self.init(window: window, before: before, after: target)
+            interrupted = Interruption(from: before, to: target)
+        }
+    }
+
+    /// A move that failed partway. A window's size and position are set
+    /// separately, so it may have a new size in its old place. Its top-left
+    /// corner is still at one end of the move, unless the user moved it since.
+    fileprivate struct Interruption {
+        let from: CGRect
+        let to: CGRect
+
+        func couldHaveLeft(_ frame: CGRect) -> Bool {
+            [from, to].contains { framesMatch(CGRect(origin: $0.origin, size: frame.size), frame) }
         }
     }
 
@@ -38,6 +58,13 @@ public struct LayoutHistory<Window: Equatable> {
         var isOlder = false
         /// True while the window is in the user's own layout, after a Restore.
         var showsOriginal = false
+        /// Set while the latest move of this window is unfinished.
+        var interrupted: Interruption?
+
+        /// True if `frame` is where the last snap, tile or Restore left it.
+        func isWhereWeLeftIt(_ frame: CGRect) -> Bool {
+            interrupted?.couldHaveLeft(frame) ?? framesMatch(showsOriginal ? original : arranged, frame)
+        }
     }
 
     /// What asking a window for its frame found.
@@ -62,13 +89,15 @@ public struct LayoutHistory<Window: Equatable> {
     /// one by one and then restoring brings them all back.
     public mutating func record(_ moves: [Move]) {
         guard !moves.isEmpty else { return }
-        let previous = entries.filter { !$0.showsOriginal }
+        let previous = entries.filter { !$0.showsOriginal || $0.interrupted != nil }
 
         let moved = moves.map { move in
             let known = previous.first {
-                $0.window == move.window && framesMatch($0.arranged, move.before)
+                $0.window == move.window && $0.isWhereWeLeftIt(move.before)
             }
-            return Entry(window: move.window, original: known?.original ?? move.before, arranged: move.after)
+            return Entry(
+                window: move.window, original: known?.original ?? move.before, arranged: move.after,
+                interrupted: move.interrupted)
         }
         let older = previous.filter { entry in !moves.contains { $0.window == entry.window } }
             .map { entry in
@@ -85,7 +114,8 @@ public struct LayoutHistory<Window: Equatable> {
     /// be moved.
     ///
     /// Closed windows are dropped. A window that can't be reached or moved
-    /// keeps both its frames, and the next Restore tries it again.
+    /// keeps both its frames, even if it was left partway, and the next
+    /// Restore tries it again.
     ///
     /// A window from an earlier action that the user has since moved by hand
     /// is where they want it, so it is left there and forgotten.
@@ -96,25 +126,28 @@ public struct LayoutHistory<Window: Equatable> {
         // After a partly failed Restore, finish it rather than reversing it.
         let toOriginals = entries.contains { !$0.showsOriginal }
         entries = entries.compactMap { entry in
-            if toOriginals, entry.showsOriginal { return entry }
+            if toOriginals, entry.showsOriginal, entry.interrupted == nil { return entry }
             let current: CGRect
             switch currentFrame(entry.window) {
             case .frame(let frame): current = frame
             case .closed: return nil
             case .unreachable: return entry
             }
-            if toOriginals, entry.isOlder, !framesMatch(current, entry.arranged) { return nil }
-            guard let result = setFrame(entry.window, toOriginals ? entry.original : entry.arranged) else { return entry }
+            let isWhereWeLeftIt = entry.isWhereWeLeftIt(current)
+            if toOriginals, entry.isOlder, !isWhereWeLeftIt { return nil }
             var entry = entry
             // Save the layout being left as it is now, so manual tweaks
-            // survive a round trip.
-            if toOriginals {
-                entry.arranged = current
-                entry.original = result
-            } else {
-                entry.original = current
-                entry.arranged = result
+            // survive a round trip. A half-finished move isn't a layout.
+            if entry.interrupted == nil || !isWhereWeLeftIt {
+                if toOriginals { entry.arranged = current } else { entry.original = current }
             }
+            let target = toOriginals ? entry.original : entry.arranged
+            guard let result = setFrame(entry.window, target) else {
+                entry.interrupted = Interruption(from: current, to: target)
+                return entry
+            }
+            if toOriginals { entry.original = result } else { entry.arranged = result }
+            entry.interrupted = nil
             entry.showsOriginal = toOriginals
             return entry
         }

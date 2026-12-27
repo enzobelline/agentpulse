@@ -80,9 +80,11 @@ private extension AXUIElement {
         return (error == .success ? value : nil, AccessFailure(error))
     }
 
-    func getWrappedValue<T>(_ attribute: NSAccessibility.Attribute) -> T? {
-        guard let value = getValue(attribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        return (value as! AXValue).toValue()
+    func readWrapped<T>(_ attribute: NSAccessibility.Attribute) -> Result<T?, AccessFailure> {
+        let (value, failure) = read(attribute)
+        if let failure { return .failure(failure) }
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return .success(nil) }
+        return .success((value as! AXValue).toValue())
     }
 
     @discardableResult
@@ -117,20 +119,27 @@ final class WindowElement: Equatable {
         return id
     }
 
-    /// Why the window can't be read, or nil when it can or is closed.
-    var accessFailure: AccessFailure? {
-        // Once Terminal has quit, its windows are closed, not unreachable.
-        guard let pid = element.getPid(), kill(pid, 0) == 0 else { return nil }
-        return element.read(.position).failure
+    /// Frame in CG coordinates (origin at the top-left of the primary
+    /// display), or nil when the window is closed. Each read is a
+    /// cross-process AX round-trip — cache it when looping over windows.
+    ///
+    /// A failure comes from the read that failed. Asking again to find out why
+    /// could succeed, and a refused window would then look closed.
+    func readFrame() -> Result<CGRect?, AccessFailure> {
+        do {
+            guard let position: CGPoint = try element.readWrapped(.position).get(),
+                  let size: CGSize = try element.readWrapped(.size).get() else { return .success(nil) }
+            return .success(CGRect(origin: position, size: size))
+        } catch {
+            // Once Terminal has quit, its windows are closed, not unreachable.
+            guard let pid = element.getPid(), kill(pid, 0) == 0 else { return .success(nil) }
+            return .failure(error)
+        }
     }
 
-    /// Frame in CG coordinates (origin at the top-left of the primary
-    /// display). Each read is a cross-process AX round-trip — cache it when
-    /// looping over windows.
-    var frame: CGRect {
-        guard let position: CGPoint = element.getWrappedValue(.position),
-              let size: CGSize = element.getWrappedValue(.size) else { return .null }
-        return CGRect(origin: position, size: size)
+    /// The frame, or nil when it can't be read for any reason.
+    var frame: CGRect? {
+        try? readFrame().get()
     }
 
     var isMinimized: Bool {
@@ -327,16 +336,18 @@ enum WindowControl {
             currentFrame: { window in
                 // After one failure the rest would fail too, each after a wait.
                 guard failure == nil else { return .unreachable }
-                let frame = window.frame
-                guard frame.isNull else { return .frame(frame) }
-                failure = window.accessFailure
-                return failure == nil ? .closed : .unreachable
+                switch window.readFrame() {
+                case .success(let frame?): return .frame(frame)
+                case .success(nil): return .closed
+                case .failure(let reason):
+                    failure = reason
+                    return .unreachable
+                }
             },
             setFrame: { window, frame in
                 failure = window.setFrame(frame)
                 guard failure == nil else { return nil }
-                let actual = window.frame
-                return actual.isNull ? frame : actual
+                return window.frame ?? frame
             }
         )
         WindowLayoutState.shared.canRestore = layoutHistory.canRestore
@@ -344,23 +355,38 @@ enum WindowControl {
         return failure
     }
 
+    /// Moves `window` and describes the move for `recordAction`, using the
+    /// frame the window actually ended up with, not the one we asked for —
+    /// Terminal quantizes resizes to its character-cell grid (verified live:
+    /// requested 756x894, got 755x880), and the repeat-action guard compares
+    /// against real frames. A window moved partway is described too, so
+    /// Restore can undo it.
+    private static func move(
+        _ window: WindowElement, from before: CGRect, to target: CGRect
+    ) -> (move: LayoutHistory<WindowElement>.Move, failure: AccessFailure?) {
+        window.unminimizeIfNeeded()
+        let failure = window.setFrame(target)
+        if let after = window.frame {
+            return (.init(window: window, before: before, after: after), failure)
+        }
+        return failure == nil
+            ? (.init(window: window, before: before, after: target), nil)
+            : (.init(window: window, before: before, interruptedOnTheWayTo: target), failure)
+    }
+
     // MARK: Snap
 
     private static func applySnap(_ window: WindowElement, to position: SnapPosition) -> AccessFailure? {
-        let current = window.frame
-        guard !current.isNull else { return window.accessFailure }
+        let current: CGRect
+        switch window.readFrame() {
+        case .success(let frame?): current = frame
+        case .success(nil): return nil
+        case .failure(let failure): return failure
+        }
         guard let visible = visibleScreenRect(for: current) else { return nil }
         let target = position.rect(in: visible, windowFrame: current)
-        window.unminimizeIfNeeded()
-        let failure = window.setFrame(target)
-        // Record the frame the window actually ended up with, not the one we
-        // asked for — Terminal quantizes resizes to its character-cell grid
-        // (verified live: requested 756x894, got 755x880), and the repeat-
-        // action guard compares against real frames.
-        // A window moved partway is recorded too, so Restore can undo it.
-        let after = window.frame
-        let assumed = failure == nil ? target : current
-        recordAction([.init(window: window, before: current, after: after.isNull ? assumed : after)])
+        let (move, failure) = move(window, from: current, to: target)
+        recordAction([move])
         terminalApp?.activate()
         return failure
     }
@@ -476,7 +502,16 @@ enum WindowControl {
         case .success(let windows): elements = windows
         case .failure(let failure): return completion(0, 0, 0, failure.message)
         }
-        let axWindows = elements.map { (element: $0, id: $0.windowId, frame: $0.frame) }
+        var axWindows: [(element: WindowElement, id: CGWindowID?, frame: CGRect)] = []
+        for element in elements {
+            switch element.readFrame() {
+            case .success(let frame?): axWindows.append((element, element.windowId, frame))
+            case .success(nil): continue
+            // Nothing has moved yet, and without this frame Restore couldn't
+            // put the window back.
+            case .failure(let failure): return completion(0, 0, 0, failure.message)
+            }
+        }
 
         // Terminal can see a window that AX doesn't — usually one on another
         // Space, whose windows the AX API doesn't vend.
@@ -485,11 +520,11 @@ enum WindowControl {
                 if let plannedId = planned.windowId, let axId = ax.id {
                     return plannedId == axId
                 }
-                return !ax.frame.isNull && framesMatch(ax.frame, planned.frame)
+                return framesMatch(ax.frame, planned.frame)
             }?.element
         }
-        let targets = selection.windows.map { window in
-            (window: window, frame: axWindows.first { $0.element == window }?.frame ?? window.frame)
+        let targets = selection.windows.compactMap { window in
+            axWindows.first { $0.element == window }
         }
         guard !targets.isEmpty,
               let visible = visibleScreenRect(for: targets[0].frame) else {
@@ -501,15 +536,10 @@ enum WindowControl {
         var moves: [LayoutHistory<WindowElement>.Move] = []
         var failure: AccessFailure?
         for (target, cell) in zip(targets, cells) where failure == nil {
-            target.window.unminimizeIfNeeded()
-            failure = target.window.setFrame(cell)
-            let after = target.window.frame
-            let assumed = failure == nil ? cell : target.frame
-            moves.append(.init(window: target.window, before: target.frame, after: after.isNull ? assumed : after))
+            let result = move(target.element, from: target.frame, to: cell)
+            moves.append(result.move)
+            failure = result.failure
         }
-        // Applied frames are read back after setting: Terminal quantizes
-        // resizes to its character-cell grid, and the repeat-action guard
-        // compares against the frames windows really have.
         recordAction(moves)
         terminalApp?.activate()
         completion(moves.count, selection.skipped, selection.droppedByCap, failure?.message)

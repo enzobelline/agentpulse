@@ -15,6 +15,8 @@ private struct Desktop {
     /// Windows macOS won't let us read, and ones it won't let us move.
     var unreadable: Set<String> = []
     var unmovable: Set<String> = []
+    /// Windows macOS lets us resize but then not move: size is set first.
+    var halfMovable: Set<String> = []
 
     init(_ frames: [String: CGRect]) { self.frames = frames }
 
@@ -32,7 +34,7 @@ private struct Desktop {
 
     mutating func restore() {
         var frames = self.frames
-        let (unreadable, unmovable) = (self.unreadable, self.unmovable)
+        let (unreadable, unmovable, halfMovable) = (self.unreadable, self.unmovable, self.halfMovable)
         history.restore(
             currentFrame: { window in
                 if unreadable.contains(window) { return .unreachable }
@@ -40,6 +42,10 @@ private struct Desktop {
             },
             setFrame: { window, frame in
                 if unmovable.contains(window) { return nil }
+                if halfMovable.contains(window) {
+                    frames[window]?.size = frame.size
+                    return nil
+                }
                 frames[window] = frame
                 return frame
             }
@@ -232,6 +238,91 @@ struct LayoutHistoryTests {
         desktop.arrange(tiledAB)
         desktop.restore()
         #expect(desktop.frames == userLayout)
+    }
+
+    // Sizes differ here, so a window resized but not moved is recognizable.
+    private let bigLayout = [
+        "a": CGRect(x: 100, y: 100, width: 600, height: 400),
+        "b": CGRect(x: 300, y: 200, width: 700, height: 500),
+    ]
+
+    private func arrangeBig(_ desktop: inout Desktop, oneByOne: Bool) {
+        if oneByOne {
+            desktop.arrange(["a": tiledAB["a"]!])
+            desktop.arrange(["b": tiledAB["b"]!])
+        } else {
+            desktop.arrange(tiledAB)
+        }
+    }
+
+    @Test("A window left partway by Restore still gets back to both layouts", arguments: [true, false], ["a", "b"])
+    func partlyMoved(oneByOne: Bool, refused: String) {
+        var desktop = Desktop(bigLayout)
+        arrangeBig(&desktop, oneByOne: oneByOne)
+        desktop.halfMovable = [refused]
+        desktop.restore()
+        #expect(desktop.frames[refused] != tiledAB[refused])
+        #expect(desktop.frames[refused] != bigLayout[refused])
+        desktop.restore()
+        desktop.halfMovable = []
+        desktop.restore()
+        #expect(desktop.frames == bigLayout)
+        desktop.restore()
+        #expect(desktop.frames == tiledAB)
+    }
+
+    @Test("Tiling after a window was left partway keeps its original", arguments: [true, false], ["a", "b"])
+    func tileAfterPartlyMoved(oneByOne: Bool, refused: String) {
+        var desktop = Desktop(bigLayout)
+        arrangeBig(&desktop, oneByOne: oneByOne)
+        desktop.halfMovable = [refused]
+        desktop.restore()
+        desktop.halfMovable = []
+        desktop.arrange(tiledAB)
+        desktop.restore()
+        #expect(desktop.frames == bigLayout)
+    }
+
+    @Test("A window left partway when switching back to the arranged layout keeps its original", arguments: ["a", "b"])
+    func partlyMovedSwitchingBack(refused: String) {
+        for tileAgain in [true, false] {
+            var desktop = Desktop(bigLayout)
+            desktop.arrange(tiledAB)
+            desktop.restore()
+            desktop.halfMovable = [refused]
+            desktop.restore()
+            desktop.halfMovable = []
+            if tileAgain { desktop.arrange(tiledAB) }
+            desktop.restore()
+            #expect(desktop.frames == bigLayout)
+            desktop.restore()
+            #expect(desktop.frames == tiledAB)
+        }
+    }
+
+    @Test("A snap left partway, with its frame unreadable, can still be undone after another snap")
+    func partlySnapped() {
+        var desktop = Desktop(bigLayout)
+        desktop.history.record([
+            .init(window: "a", before: bigLayout["a"]!, interruptedOnTheWayTo: tiledAB["a"]!)
+        ])
+        desktop.frames["a"]?.size = tiledAB["a"]!.size
+        desktop.arrange(["b": tiledAB["b"]!])
+        desktop.restore()
+        #expect(desktop.frames == bigLayout)
+    }
+
+    @Test("An older window left partway and then moved by hand stays where the user put it")
+    func partlyMovedThenByHand() {
+        var desktop = Desktop(bigLayout)
+        arrangeBig(&desktop, oneByOne: true)
+        desktop.halfMovable = ["a"]
+        desktop.restore()
+        desktop.halfMovable = []
+        let byHand = CGRect(x: 555, y: 333, width: 640, height: 480)
+        desktop.frames["a"] = byHand
+        desktop.restore()
+        #expect(desktop.frames["a"] == byHand)
     }
 
     @Test("Closed windows are dropped; the rest still restore")

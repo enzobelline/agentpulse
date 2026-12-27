@@ -152,7 +152,7 @@ AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 
 The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows". A snap that can't reach its window shows an alert and moves nothing.
 
-System Settings calls the Accessibility permission "Device Control and Data Access" in macOS 27.0 to 27.2 and "System & App Protection Override" from 27.3 (`windowControlPermissionName`). From 27.3 users can choose to be asked every time, so access can be refused partway: `AccessFailure` tells a refusal apart from a closed window, the action stops and says why, and Restore keeps the frames of every window it couldn't move.
+System Settings calls the Accessibility permission "Device Control and Data Access" in macOS 27.0 to 27.2 and "System & App Protection Override" from 27.3 (`windowControlPermissionName`). From 27.3 users can choose to be asked every time, so access can be refused partway: `AccessFailure` tells a refusal apart from a closed window, the action stops and says why, and Restore keeps the frames of every window it couldn't move, including one left partway (resized but not yet repositioned).
 
 The global hotkey needs no permission: `GlobalHotkey.swift` registers the one shortcut with Carbon's `RegisterEventHotKey` instead of watching every key press.
 
