@@ -17,6 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Clicking a notification opens the session's Terminal tab. It did nothing
   before. Requires `terminal-notifier`.
 - Notifications whose text starts with `[`, `{` or `-` no longer lose it.
+- Snapping a session whose window can't be found shows an alert instead of
+  moving a different Terminal window.
+- Tile Windows fills its four slots with windows it can move. Tabs sharing a
+  window use one slot, and windows on other Spaces no longer use any.
+- Resuming a session that had ended no longer makes it the Focus Session again.
 - Session history could lose entries, or be replaced by a single one, when
   sessions closed while the app was saving. A damaged history file is now copied
   aside instead of overwritten.
