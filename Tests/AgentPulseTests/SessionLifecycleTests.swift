@@ -367,4 +367,26 @@ struct SessionLifecycleTests {
         #expect(decoded.symbolPool.available == ["▲", "■"])
         #expect(decoded.symbolPool.assigned == ["s1": "◆"])
     }
+
+    // MARK: - Focus ends with its session
+
+    @Test("Focus is cleared once its session is gone, and only then")
+    func clearMissingChampion() {
+        var file = StatusFile()
+        var changed = file.clearMissingChampion()
+        #expect(!changed)
+
+        file.sessions["s1"] = Session(name: "test", status: "done", updatedAt: 1)
+        file.settings.championSession = "s1"
+        file.settings.pinnedSessions = ["s1"]
+        changed = file.clearMissingChampion()
+        #expect(!changed)
+        #expect(file.settings.championSession == "s1")
+
+        file.sessions["s1"] = nil
+        changed = file.clearMissingChampion()
+        #expect(changed)
+        #expect(file.settings.championSession == nil)
+        #expect(file.settings.pinnedSessions == ["s1"])
+    }
 }

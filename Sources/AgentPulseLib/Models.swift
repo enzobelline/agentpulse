@@ -174,6 +174,13 @@ public struct StatusFile: Codable {
         settings = try container.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
         symbolPool = try container.decodeIfPresent(SymbolPool.self, forKey: .symbolPool) ?? SymbolPool()
     }
+
+    /// Ends the focus if its session is gone. Returns true if it changed.
+    public mutating func clearMissingChampion() -> Bool {
+        guard let champion = settings.championSession, sessions[champion] == nil else { return false }
+        settings.championSession = nil
+        return true
+    }
 }
 
 public struct HistoryEntry: Codable, Equatable {

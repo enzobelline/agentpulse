@@ -131,6 +131,47 @@ struct WindowLayoutTests {
         #expect(plan.map(\.windowId) == [1, 5])
     }
 
+    // MARK: - tileTargets
+
+    private func plan(_ ids: ClosedRange<CGWindowID>) -> [TerminalWindowRecord] {
+        ids.map { record("/dev/ttys00\($0)", id: $0) }
+    }
+
+    @Test("Unreachable windows don't use up tile slots")
+    func targetsBackfill() {
+        // 1-4 rank highest but are on another Space.
+        let targets = tileTargets(plan: plan(1...6), limit: 4) { $0.windowId! > 4 ? $0.windowId : nil }
+        #expect(targets.windows == [5, 6])
+        #expect(targets.skipped == 4)
+        #expect(targets.droppedByCap == 0)
+    }
+
+    @Test("The highest-ranked reachable windows fill the grid; the rest are beyond the cap")
+    func targetsCap() {
+        let targets = tileTargets(plan: plan(1...7), limit: 4) { $0.windowId == 2 ? nil : $0.windowId }
+        #expect(targets.windows == [1, 3, 4, 5])
+        #expect(targets.skipped == 1)
+        #expect(targets.droppedByCap == 2)
+    }
+
+    @Test("Sessions sharing a window use one slot")
+    func targetsSharedWindow() {
+        let records = (1...4).map { record("/dev/ttys00\($0)", id: 9) }
+            + [record("/dev/ttys005", id: 5), record("/dev/ttys006", id: 6)]
+        let plan = planTileWindows(records: records, orderedTtys: records.map(\.tty))
+        let targets = tileTargets(plan: plan, limit: 4) { $0.windowId }
+        #expect(targets.windows == [9, 5, 6])
+        #expect(targets.droppedByCap == 0)
+    }
+
+    @Test("Two plan entries resolving to the same window use one slot")
+    func targetsSameElement() {
+        let targets = tileTargets(plan: plan(1...3), limit: 4) { _ in 1 }
+        #expect(targets.windows == [1])
+        #expect(targets.skipped == 0)
+        #expect(targets.droppedByCap == 0)
+    }
+
     // MARK: - gridCells
 
     @Test("One window fills the visible frame")
@@ -208,35 +249,6 @@ struct WindowLayoutTests {
         // old.updatedAt = 500 is outside (tier 3).
         let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1000)
         #expect(ttys == ["/dev/ttys002", "/dev/ttys001"])
-    }
-
-    @Test("Tile list is capped at the limit")
-    func ttysLimit() {
-        let sessions = (1...6).map { i in
-            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
-        }
-        let ttys = orderedTileTtys(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
-        #expect(ttys.count == 4)
-    }
-
-    @Test("TileOrdering reports how many tileable sessions were dropped by the cap")
-    func ttysOrderingDroppedByCap() {
-        let sessions = (1...6).map { i in
-            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
-        }
-        let ordering = orderedTileOrdering(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
-        #expect(ordering.ttys.count == 4)
-        #expect(ordering.droppedByCap == 2)
-    }
-
-    @Test("TileOrdering reports zero drops when all sessions fit")
-    func ttysOrderingNoDrops() {
-        let sessions = (1...3).map { i in
-            (key: "s\(i)", value: session(status: "running", tty: "/dev/ttys00\(i)"))
-        }
-        let ordering = orderedTileOrdering(sessions: sessions, pinnedSessions: [], now: 1_000_000, limit: 4)
-        #expect(ordering.ttys.count == 3)
-        #expect(ordering.droppedByCap == 0)
     }
 
     @Test("Pinned breaks ties within a triage tier")

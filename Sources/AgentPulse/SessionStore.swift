@@ -70,6 +70,12 @@ final class SessionStore {
             settings.pinnedSessions.removeAll { !sessions.keys.contains($0) }
             if let champion = settings.championSession, !sessions.keys.contains(champion) {
                 settings.championSession = nil
+                // Save it too, or resuming the session would focus it again.
+                // Re-read under the lock: the session may be back by now.
+                withFileLock {
+                    var current = readCurrentFile()
+                    if current.clearMissingChampion() { writeFile(current) }
+                }
             }
 
             if needsPersist {

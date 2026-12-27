@@ -328,14 +328,17 @@ enum WindowControl {
 
     /// Snaps the Terminal window with the given CGWindowID, polling briefly
     /// for it to appear in the AX window list (a just-created or
-    /// just-raised window can lag). When `windowId` is nil, or the window
-    /// never appears and `fallbackToFocused` is set, Terminal's focused
-    /// window is used as a last resort.
-    static func snapTerminalWindow(withId windowId: CGWindowID?, to position: SnapPosition, fallbackToFocused: Bool = false) {
+    /// just-raised window can lag). Call it only after raising the window:
+    /// when ids can't be compared, Terminal's focused window is used. A
+    /// focused window with a different id is never moved; `onNotFound` runs.
+    static func snapTerminalWindow(
+        withId windowId: CGWindowID?,
+        to position: SnapPosition,
+        onNotFound: @escaping @MainActor () -> Void
+    ) {
         guard let windowId else {
-            if fallbackToFocused, let window = focusedTerminalWindowElement() {
-                applySnap(window, to: position)
-            }
+            guard let window = focusedTerminalWindowElement() else { return onNotFound() }
+            applySnap(window, to: position)
             return
         }
         poll(every: 0.3, attempts: 10, step: {
@@ -343,9 +346,8 @@ enum WindowControl {
             applySnap(window, to: position)
             return true
         }, onTimeout: {
-            if fallbackToFocused, let window = focusedTerminalWindowElement() {
-                applySnap(window, to: position)
-            }
+            guard let window = focusedTerminalWindowElement(), window.windowId == nil else { return onNotFound() }
+            applySnap(window, to: position)
         })
     }
 
@@ -358,17 +360,17 @@ enum WindowControl {
     /// best-priority session, and windows resolve to AX elements by
     /// CGWindowID (frame matching only as fallback).
     ///
-    /// `completion` receives (tiled, skipped, errorMessage) on the main
-    /// thread: `skipped` counts matched windows that couldn't be manipulated
-    /// (typically on another Space); `errorMessage` is non-nil when the
-    /// window query itself failed (e.g. Automation permission denied).
+    /// `completion` receives (tiled, skipped, droppedByCap, errorMessage) on
+    /// the main thread. `skipped` and `droppedByCap` are described on
+    /// `TileTargets`; `errorMessage` is non-nil when the window query itself
+    /// failed (e.g. Automation permission denied).
     static func tileTerminalWindows(
         ttys: [String],
-        completion: @escaping @MainActor @Sendable (Int, Int, String?) -> Void
+        completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void
     ) {
         let safeTtys = ttys.filter { isValidTTY($0) }
         guard !safeTtys.isEmpty else {
-            completion(0, 0, nil)
+            completion(0, 0, 0, nil)
             return
         }
 
@@ -400,45 +402,39 @@ enum WindowControl {
                 let message = failure.isAutomationDenied
                     ? "Terminal automation blocked (System Settings → Automation)"
                     : "Couldn't query Terminal windows"
-                completion(0, 0, message)
+                completion(0, 0, 0, message)
             }
         }
     }
 
     private static func tileWindows(
         plan: [TerminalWindowRecord],
-        completion: @MainActor @Sendable (Int, Int, String?) -> Void
+        completion: @MainActor @Sendable (Int, Int, Int, String?) -> Void
     ) {
         guard !plan.isEmpty else {
-            completion(0, 0, nil)
+            completion(0, 0, 0, nil)
             return
         }
         // Fetch each AX window's id and frame once — both are cross-process
         // calls that must not be repeated per planned window.
         let axWindows = terminalWindowElements().map { (element: $0, id: $0.windowId, frame: $0.frame) }
 
-        var targets: [(window: WindowElement, frame: CGRect)] = []
-        var skipped = 0
-        for planned in plan {
-            let match = axWindows.first { ax in
+        // Terminal can see a window that AX doesn't — usually one on another
+        // Space, whose windows the AX API doesn't vend.
+        let selection = tileTargets(plan: plan) { planned in
+            axWindows.first { ax in
                 if let plannedId = planned.windowId, let axId = ax.id {
                     return plannedId == axId
                 }
                 return !ax.frame.isNull && framesMatch(ax.frame, planned.frame)
-            }
-            guard let match else {
-                // Terminal sees the window but AX doesn't — usually another
-                // Space, whose windows the AX API doesn't vend.
-                skipped += 1
-                continue
-            }
-            if !(targets.contains { $0.window == match.element }) {
-                targets.append((match.element, match.frame))
-            }
+            }?.element
+        }
+        let targets = selection.windows.map { window in
+            (window: window, frame: axWindows.first { $0.element == window }?.frame ?? window.frame)
         }
         guard !targets.isEmpty,
               let visible = visibleScreenRect(for: targets[0].frame) else {
-            completion(0, skipped, nil)
+            completion(0, selection.skipped, 0, nil)
             return
         }
 
@@ -454,6 +450,6 @@ enum WindowControl {
             .init(window: $0.window, before: $0.frame, after: $0.window.frame)
         })
         terminalApp?.activate()
-        completion(targets.count, skipped, nil)
+        completion(targets.count, selection.skipped, selection.droppedByCap, nil)
     }
 }

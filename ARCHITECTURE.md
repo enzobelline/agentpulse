@@ -150,13 +150,13 @@ AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 3. **Worktree launch** — `do script "cd /path && claude"` opens Terminal and starts Claude
 4. **Tile window query** — reports every tracked tab's TTY with its window's id and bounds, so the snap/tile feature (WindowControl.swift) can plan a deterministic grid and resolve windows by identity
 
-The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows".
+The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows". A snap that can't reach its window shows an alert and moves nothing.
 
 ### Snap, tile and restore
 
 - **Private API:** `WindowControl.swift` calls `_AXUIElementGetWindow` (HIServices, undocumented) to get an AX window's CGWindowID, the same technique Rectangle uses. When it returns no id, windows are matched by frame instead.
 - **Tile order** (`tileSortKey`): focused session, waiting, finished in the last 30 seconds, older done, running. Pinned breaks ties within a tier.
-- **Tile cap** (`defaultTileLimit`, 4): applied to session TTYs before windows are deduplicated, so several tracked tabs in one window each use a slot.
+- **Tile cap** (`defaultTileLimit`, 4): counts only windows that can be moved. Tabs sharing a window use one slot, and a window on another Space gives its slot to the next in order.
 - **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Windows moved by earlier actions stay in the history too, unless the user has since moved them by hand. Restore switches between the two layouts. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
 - **Focus Session** (`champion_session` in settings; "champion" in code): at most one session. It ranks first in the list and when tiling, and ends when cleared, replaced, dismissed, or the session exits.
 

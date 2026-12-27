@@ -253,13 +253,7 @@ struct PopoverContentView: View {
         if let errorMessage {
             text = errorMessage
         } else if tiled == 0 {
-            if skipped > 0 {
-                text = "No windows on this Space"
-            } else if droppedByCap > 0 {
-                text = "\(droppedByCap) beyond cap"
-            } else {
-                text = "No windows found"
-            }
+            text = skipped > 0 ? "No windows on this Space" : "No windows found"
         } else {
             var parts = ["Tiled \(tiled)"]
             if skipped > 0 { parts.append("\(skipped) on other Spaces") }

@@ -118,7 +118,7 @@ Keys are matched as substrings of the model ID (longest match wins), so both exa
 **Tile or snap doesn't move windows:**
 - Both need the Accessibility and Automation permissions (System Settings -> Privacy & Security)
 - Only windows on the current Space can be tiled; the footer shows how many were skipped
-- Tiling stops at four sessions; the footer shows how many were "beyond cap"
+- Tiling stops at four windows; the footer shows how many were "beyond cap"
 
 **Automation permission not granted:**
 - System Settings -> Privacy & Security -> Automation -> Allow AgentPulse to control Terminal.app

@@ -32,10 +32,11 @@ final class SessionActions {
     /// Selects and raises the session's Terminal tab if it still exists,
     /// otherwise opens a new Terminal window at the session's directory.
     /// `handle` receives the resulting window's CGWindowID on the main
-    /// thread (nil when it couldn't be determined).
+    /// thread (nil when it couldn't be determined), or the failure when no
+    /// window could be raised or opened.
     private func attachToSession(
         key: String,
-        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
         attach(to: store.sessions[key], key: key, then: handle)
     }
@@ -43,7 +44,7 @@ final class SessionActions {
     private func attach(
         to session: Session?,
         key: String,
-        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
         // Try TTY attach for any status — the AppleScript's "not found" path
         // gracefully falls back to openTerminalAt if the window actually is gone.
@@ -55,7 +56,7 @@ final class SessionActions {
             runAttachScript(tty: tty) { [weak self] result in
                 switch result {
                 case .found(let windowId):
-                    handle(windowId)
+                    handle(.success(windowId))
                 case .notFound:
                     self?.openTerminalAt(fallbackDir, then: handle)
                 }
@@ -65,7 +66,8 @@ final class SessionActions {
 
     /// Runs the AppleScript that selects and raises the Terminal tab for
     /// `tty`. Reports the raised window's id (Terminal's AppleScript window
-    /// id is its CGWindowID) so callers can address that exact window.
+    /// id is its CGWindowID) so callers can address that exact window. The id
+    /// is read first: `w` means "window N", and raising a window renumbers them.
     private func runAttachScript(tty: String, completion: @escaping @MainActor @Sendable (AttachScriptResult) -> Void) {
         let script = """
             tell application "Terminal"
@@ -73,10 +75,11 @@ final class SessionActions {
                     try
                         repeat with t in tabs of w
                             if tty of t is "\(tty)" then
+                                set windowId to id of w
                                 set selected tab of w to t
                                 set frontmost of w to true
                                 activate
-                                return "found:" & (id of w)
+                                return "found:" & windowId
                             end if
                         end repeat
                     end try
@@ -100,14 +103,10 @@ final class SessionActions {
 
     private func openTerminalAt(
         _ path: String,
-        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
         Osascript.run(openTerminalScript, values: [terminalCommand(directory: path)]) { result in
-            guard case .success(let output) = result else {
-                handle(nil)
-                return
-            }
-            handle(CGWindowID(output.trimmingCharacters(in: .whitespacesAndNewlines)))
+            handle(result.map { CGWindowID($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
         }
     }
 
@@ -117,10 +116,37 @@ final class SessionActions {
     /// then moves/resizes that exact window, addressed by its CGWindowID.
     /// If Accessibility permission is missing, the system prompt is shown
     /// and the snap runs once granted (bounded — see withAccessibility).
+    /// If the window can't be reached, nothing moves and the user is told why.
     func snapTerminal(key: String, position: SnapPosition) {
         WindowControl.withAccessibility { [weak self] in
-            self?.attachToSession(key: key) { windowId in
-                WindowControl.snapTerminalWindow(withId: windowId, to: position, fallbackToFocused: true)
+            self?.attachToSession(key: key) { result in
+                switch result {
+                case .success(let windowId):
+                    WindowControl.snapTerminalWindow(withId: windowId, to: position) {
+                        Self.showSnapError("The session's Terminal window couldn't be found.")
+                    }
+                case .failure(let failure):
+                    Self.showSnapError(failure.isAutomationDenied
+                        ? "AgentPulse isn't allowed to control Terminal. Turn it on in System Settings → Privacy & Security → Automation."
+                        : "Terminal didn't respond.")
+                }
+            }
+        }
+    }
+
+    /// The popover closes before a snap runs, so its footer can't show this.
+    /// Runs from the run loop because a modal alert inside a main-queue block
+    /// would hold up session updates until it is dismissed.
+    private static func showSnapError(_ message: String) {
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = "Couldn't Snap Window"
+                alert.informativeText = message
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
             }
         }
     }
@@ -132,30 +158,24 @@ final class SessionActions {
         }
     }
 
-    /// Tiles every window hosting a tracked session into a grid, in triage
+    /// Tiles the windows hosting tracked sessions into a grid, in triage
     /// order: waiting sessions top-left, then done, then running — the grid
     /// reads as "what demands me most". Re-clicking Tile re-sorts by the
-    /// current statuses. `completion` receives (tiled, skipped, errorMessage).
+    /// current statuses.
     /// `completion` receives (tiled, skippedByAX, droppedByCap, errorMessage):
     /// - tiled: windows actually moved
     /// - skippedByAX: windows seen by Terminal but not vended by AX (other Space)
-    /// - droppedByCap: sessions beyond the tile cap and never asked to tile
+    /// - droppedByCap: windows left out because the grid was full
     /// - errorMessage: non-nil when the Terminal query itself failed
     func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void) {
         WindowControl.withAccessibility({ [weak self] in
             guard let self else { return }
-            let ordering = orderedTileOrdering(
+            let ttys = orderedTileTtys(
                 sessions: self.store.sessions.map { $0 },
                 pinnedSessions: self.store.settings.pinnedSessions,
                 championSession: self.store.settings.championSession
             )
-            guard !ordering.ttys.isEmpty else {
-                completion(0, 0, ordering.droppedByCap, nil)
-                return
-            }
-            WindowControl.tileTerminalWindows(ttys: ordering.ttys) { tiled, skipped, error in
-                completion(tiled, skipped, ordering.droppedByCap, error)
-            }
+            WindowControl.tileTerminalWindows(ttys: ttys, completion: completion)
         }, onUnavailable: {
             completion(0, 0, 0, "Accessibility permission needed")
         })
