@@ -9,6 +9,20 @@
 
 set -e
 
+# What System Settings calls the permission to move windows. Keep in step
+# with Sources/AgentPulseLib/PermissionNames.swift.
+window_permission_name() {
+    local major minor
+    IFS=. read -r major minor _ <<< "${1:-$(sw_vers -productVersion)}"
+    if [ "$major" -lt 27 ]; then
+        echo "Accessibility"
+    elif [ "$major" -eq 27 ] && [ "${minor:-0}" -lt 3 ]; then
+        echo "Device Control and Data Access"
+    else
+        echo "System & App Protection Override"
+    fi
+}
+
 AUTO_YES=false
 for arg in "$@"; do
     case "$arg" in
@@ -200,7 +214,7 @@ echo
 echo "You should see ○ in your menubar."
 echo
 echo "First-run permissions (macOS will prompt as you use each feature):"
-echo "  • Accessibility    — global hotkey (Ctrl+Option+A), snapping and tiling windows"
+echo "  • $(window_permission_name) — snapping and tiling windows"
 echo "  • Automation (Terminal) — 'Go to Terminal', 'Open New Session', snapping and tiling"
 echo "  • Notifications    — desktop banners"
 echo

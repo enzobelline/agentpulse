@@ -211,7 +211,9 @@ struct PopoverContentView: View {
                 // their sessions end, so the way back must stay too.
                 if layoutState.canRestore {
                     FooterButton(title: "Restore Layout") {
-                        actions.restoreWindowLayout()
+                        actions.restoreWindowLayout { message in
+                            showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
+                        }
                     }
                 }
 

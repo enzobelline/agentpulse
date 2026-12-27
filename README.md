@@ -54,7 +54,7 @@ Sessions needing attention (waiting/done) float to the top.
 
 ## Features
 
-- **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (requires Accessibility permission)
+- **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (no permission needed)
 - **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces)
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
@@ -112,11 +112,14 @@ Keys are matched as substrings of the model ID (longest match wins), so both exa
 - System Settings -> Desktop & Dock -> Mission Control -> "When switching to an application, switch to a Space with open windows" must be ON
 
 **Global hotkey not working:**
-- System Settings -> Privacy & Security -> Accessibility -> Toggle AgentPulse on
-- After granting permission, restart AgentPulse for the hotkey to register
+- Another app may already use `Ctrl+Option+A`. Change it there, then restart AgentPulse
 
 **Tile or snap doesn't move windows:**
-- Both need the Accessibility and Automation permissions (System Settings -> Privacy & Security)
+- Both need two permissions in System Settings -> Privacy & Security: Automation, and the one for controlling other apps. Its name depends on your macOS version:
+  - macOS 26 and earlier: Accessibility
+  - macOS 27.0 to 27.2: Device Control and Data Access
+  - macOS 27.3 and later: System & App Protection Override
+- From macOS 27.3 you can have macOS ask every time. If you say no partway through, some windows stay where they were; Restore Layout still remembers their places
 - Only windows on the current Space can be tiled; the footer shows how many were skipped
 - Tiling stops at four windows; the footer shows how many were "beyond cap"
 

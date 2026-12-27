@@ -12,6 +12,9 @@ private struct Desktop {
     var frames: [String: CGRect]
     var history = LayoutHistory<String>()
     var quantize: CGFloat = 0
+    /// Windows macOS won't let us read, and ones it won't let us move.
+    var unreadable: Set<String> = []
+    var unmovable: Set<String> = []
 
     init(_ frames: [String: CGRect]) { self.frames = frames }
 
@@ -29,9 +32,14 @@ private struct Desktop {
 
     mutating func restore() {
         var frames = self.frames
+        let (unreadable, unmovable) = (self.unreadable, self.unmovable)
         history.restore(
-            currentFrame: { frames[$0] },
+            currentFrame: { window in
+                if unreadable.contains(window) { return .unreachable }
+                return frames[window].map { .frame($0) } ?? .closed
+            },
             setFrame: { window, frame in
+                if unmovable.contains(window) { return nil }
                 frames[window] = frame
                 return frame
             }
@@ -192,6 +200,38 @@ struct LayoutHistoryTests {
             #expect(desktop.frames["a"] == rect(77))
             #expect(desktop.frames["b"] == expectedB)
         }
+    }
+
+    @Test("Permission refused during Restore: trying again still restores every window")
+    func refusedRestore() {
+        for refused: Set<String> in [["a"], ["b"], ["a", "b"]] {
+            for reading in [true, false] {
+                var desktop = Desktop(userLayout)
+                desktop.arrange(tiledAB)
+                if reading { desktop.unreadable = refused } else { desktop.unmovable = refused }
+                desktop.restore()
+                desktop.restore()
+                for window in refused { #expect(desktop.frames[window] == tiledAB[window]) }
+                desktop.unreadable = []
+                desktop.unmovable = []
+                desktop.restore()
+                #expect(desktop.frames == userLayout)
+                desktop.restore()
+                #expect(desktop.frames == userLayout.merging(tiledAB) { $1 })
+            }
+        }
+    }
+
+    @Test("Tiling after a partly refused Restore keeps the original of the window left behind")
+    func tileAfterRefusedRestore() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(tiledAB)
+        desktop.unmovable = ["b"]
+        desktop.restore()
+        desktop.unmovable = []
+        desktop.arrange(tiledAB)
+        desktop.restore()
+        #expect(desktop.frames == userLayout)
     }
 
     @Test("Closed windows are dropped; the rest still restore")

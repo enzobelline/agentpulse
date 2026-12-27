@@ -122,8 +122,9 @@ final class SessionActions {
             self?.attachToSession(key: key) { result in
                 switch result {
                 case .success(let windowId):
-                    WindowControl.snapTerminalWindow(withId: windowId, to: position) {
-                        Self.showSnapError("The session's Terminal window couldn't be found.")
+                    WindowControl.snapTerminalWindow(withId: windowId, to: position) { failure in
+                        Self.showSnapError(failure.map { "\($0.message)." }
+                            ?? "The session's Terminal window couldn't be found.")
                     }
                 case .failure(let failure):
                     Self.showSnapError(failure.isAutomationDenied
@@ -166,7 +167,7 @@ final class SessionActions {
     /// - tiled: windows actually moved
     /// - skippedByAX: windows seen by Terminal but not vended by AX (other Space)
     /// - droppedByCap: windows left out because the grid was full
-    /// - errorMessage: non-nil when the Terminal query itself failed
+    /// - errorMessage: non-nil when a permission is missing or Terminal didn't answer
     func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void) {
         WindowControl.withAccessibility({ [weak self] in
             guard let self else { return }
@@ -177,15 +178,18 @@ final class SessionActions {
             )
             WindowControl.tileTerminalWindows(ttys: ttys, completion: completion)
         }, onUnavailable: {
-            completion(0, 0, 0, "Accessibility permission needed")
+            completion(0, 0, 0, AccessFailure.refused.message)
         })
     }
 
     /// Puts the windows touched by the last snap/tile back where they were.
-    func restoreWindowLayout() {
-        WindowControl.withAccessibility {
-            WindowControl.restoreLastLayout()
-        }
+    /// `onFailure` receives a message when some couldn't be moved.
+    func restoreWindowLayout(onFailure: @escaping @MainActor (String) -> Void) {
+        WindowControl.withAccessibility({
+            if let failure = WindowControl.restoreLastLayout() { onFailure(failure.message) }
+        }, onUnavailable: {
+            onFailure(AccessFailure.refused.message)
+        })
     }
 
     // MARK: - Pin / Unpin

@@ -1,6 +1,20 @@
 #!/bin/bash
 set -e
 
+# What System Settings calls the permission to move windows. Keep in step
+# with Sources/AgentPulseLib/PermissionNames.swift.
+window_permission_name() {
+    local major minor
+    IFS=. read -r major minor _ <<< "${1:-$(sw_vers -productVersion)}"
+    if [ "$major" -lt 27 ]; then
+        echo "Accessibility"
+    elif [ "$major" -eq 27 ] && [ "${minor:-0}" -lt 3 ]; then
+        echo "Device Control and Data Access"
+    else
+        echo "System & App Protection Override"
+    fi
+}
+
 echo "=== AgentPulse Installer ==="
 echo
 
@@ -75,7 +89,7 @@ INFOPLIST_EOF
 # entry so the next use re-prompts cleanly instead of failing silently.
 codesign --force -s - --identifier com.agentpulse.menubar "$APP_BUNDLE" 2>/dev/null || true
 if tccutil reset Accessibility com.agentpulse.menubar >/dev/null 2>&1; then
-    echo "  ✓ App bundle created (Accessibility grant reset — re-allow on next use)."
+    echo "  ✓ App bundle created (window permission reset — re-allow on next use)."
 else
     echo "  ✓ App bundle created."
 fi
@@ -238,8 +252,8 @@ echo
 echo "You should see ○ in your menubar."
 echo
 echo "Permissions (macOS will prompt on first use):"
-echo "  • Accessibility: Required for the global shortcut (Ctrl+Option+A) and for snapping/tiling Terminal windows"
-echo "    System Settings → Privacy & Security → Accessibility → toggle AgentPulse on"
+echo "  • $(window_permission_name): Required for snapping/tiling Terminal windows"
+echo "    System Settings → Privacy & Security → $(window_permission_name) → allow AgentPulse"
 echo "  • Automation → Terminal: Required for 'Attach to Session', 'Open New Session' and snapping/tiling"
 echo "    If not prompted, go to: System Settings → Privacy & Security → Automation"
 echo "    and allow AgentPulse to control Terminal.app."

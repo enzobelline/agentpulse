@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Clicking a notification opens the session's Terminal tab. It did nothing
   before. Requires `terminal-notifier`.
 - Notifications whose text starts with `[`, `{` or `-` no longer lose it.
+- If macOS refuses access partway through, Snap, Tile and Restore say so, and
+  Restore no longer forgets where the windows were.
 - Snapping a session whose window can't be found shows an alert instead of
   moving a different Terminal window.
 - Tile Windows fills its four slots with windows it can move. Tabs sharing a
@@ -57,6 +59,13 @@ adheres to [Semantic Versioning](https://semver.org/).
   "Fable 5".
 
 ### Changed
+- The `Ctrl+Option+A` hotkey no longer needs the Accessibility permission, so
+  AgentPulse doesn't ask for it at launch. Only snapping and tiling do.
+- Messages and the installers use the permission's name in your macOS version:
+  "Device Control and Data Access" in 27.0 to 27.2, and "System & App Protection
+  Override" from 27.3.
+- You now have 60 seconds instead of 30 to grant that permission before a snap,
+  tile or restore is dropped.
 - Refreshed `MODEL_PRICING` against Anthropic's published rates (2026-08-11):
   Fable/Mythos $10/$50, Opus 4.5+ $5/$25, Sonnet 5 $2/$10, Haiku 4.5 $1/$5 per
   1M input/output tokens, with legacy tiers for older generations. Cost totals
@@ -70,8 +79,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Restore Layout puts every snapped or tiled window back where it was, and
   switches back when clicked again.
 - Focus Session ranks one session above all others in the list and when tiling.
-- Snapping and tiling use the Accessibility permission, which previously only
-  the global hotkey needed, plus Automation access to Terminal.
+- Snapping and tiling need the Accessibility permission (named differently in
+  macOS 27) and Automation access to Terminal.
 - Optional `~/.claude/agentpulse-config.json` for overriding context-window
   sizes per model (substring-matched, longest key wins), honored by both the
   hook script and the live transcript watcher. Documented in the README.

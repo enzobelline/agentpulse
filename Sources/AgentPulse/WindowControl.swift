@@ -22,6 +22,34 @@ import AgentPulseLib
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ windowId: UnsafeMutablePointer<CGWindowID>) -> AXError
 
+// MARK: - Failures
+
+/// Why windows can't be read or moved right now. Permission can go away
+/// partway through an action: macOS 27.3 lets users choose to be asked every
+/// time. Other AX errors concern one window, for example a closed one.
+enum AccessFailure: Error {
+    case refused
+    case noResponse
+
+    init?(_ error: AXError) {
+        switch error {
+        case .apiDisabled: self = .refused
+        // Without permission the error isn't always apiDisabled.
+        case .cannotComplete: self = AXIsProcessTrusted() ? .noResponse : .refused
+        default: return nil
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .refused:
+            "\(windowControlPermissionName(on: ProcessInfo.processInfo.operatingSystemVersion)) permission needed"
+        case .noResponse:
+            "Terminal didn't respond"
+        }
+    }
+}
+
 // MARK: - AX plumbing (adapted from Rectangle's AXExtension.swift)
 
 private extension NSAccessibility.Attribute {
@@ -43,9 +71,13 @@ private extension AXValue {
 
 private extension AXUIElement {
     func getValue(_ attribute: NSAccessibility.Attribute) -> AnyObject? {
+        read(attribute).value
+    }
+
+    func read(_ attribute: NSAccessibility.Attribute) -> (value: AnyObject?, failure: AccessFailure?) {
         var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value) == .success else { return nil }
-        return value
+        let error = AXUIElementCopyAttributeValue(self, attribute.rawValue as CFString, &value)
+        return (error == .success ? value : nil, AccessFailure(error))
     }
 
     func getWrappedValue<T>(_ attribute: NSAccessibility.Attribute) -> T? {
@@ -53,13 +85,14 @@ private extension AXUIElement {
         return (value as! AXValue).toValue()
     }
 
-    func setValue(_ attribute: NSAccessibility.Attribute, _ value: AnyObject) {
-        AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value)
+    @discardableResult
+    func setValue(_ attribute: NSAccessibility.Attribute, _ value: AnyObject) -> AccessFailure? {
+        AccessFailure(AXUIElementSetAttributeValue(self, attribute.rawValue as CFString, value))
     }
 
-    func setWrappedValue<T>(_ attribute: NSAccessibility.Attribute, _ value: T, _ type: AXValueType) {
-        guard let axValue = AXValue.from(value: value, type: type) else { return }
-        setValue(attribute, axValue)
+    func setWrappedValue<T>(_ attribute: NSAccessibility.Attribute, _ value: T, _ type: AXValueType) -> AccessFailure? {
+        guard let axValue = AXValue.from(value: value, type: type) else { return nil }
+        return setValue(attribute, axValue)
     }
 
     func getPid() -> pid_t? {
@@ -84,27 +117,19 @@ final class WindowElement: Equatable {
         return id
     }
 
-    var position: CGPoint? {
-        get { element.getWrappedValue(.position) }
-        set {
-            guard let newValue else { return }
-            element.setWrappedValue(.position, newValue, .cgPoint)
-        }
-    }
-
-    var size: CGSize? {
-        get { element.getWrappedValue(.size) }
-        set {
-            guard let newValue else { return }
-            element.setWrappedValue(.size, newValue, .cgSize)
-        }
+    /// Why the window can't be read, or nil when it can or is closed.
+    var accessFailure: AccessFailure? {
+        // Once Terminal has quit, its windows are closed, not unreachable.
+        guard let pid = element.getPid(), kill(pid, 0) == 0 else { return nil }
+        return element.read(.position).failure
     }
 
     /// Frame in CG coordinates (origin at the top-left of the primary
     /// display). Each read is a cross-process AX round-trip — cache it when
     /// looping over windows.
     var frame: CGRect {
-        guard let position, let size else { return .null }
+        guard let position: CGPoint = element.getWrappedValue(.position),
+              let size: CGSize = element.getWrappedValue(.size) else { return .null }
         return CGRect(origin: position, size: size)
     }
 
@@ -128,20 +153,25 @@ final class WindowElement: Equatable {
     /// clamps a window's size to the display it is currently on. The
     /// AXEnhancedUserInterface toggle works around apps that mis-handle
     /// resizing while that flag is set.
-    func setFrame(_ frame: CGRect) {
+    ///
+    /// Stops at the first call macOS or Terminal doesn't answer, and returns
+    /// why. The window may then have been moved partway.
+    @discardableResult
+    func setFrame(_ frame: CGRect) -> AccessFailure? {
         let app = appElement
         let hadEnhancedUI = app?.getValue(.enhancedUserInterface) as? Bool ?? false
         if hadEnhancedUI {
             app?.setValue(.enhancedUserInterface, kCFBooleanFalse)
         }
 
-        size = frame.size
-        position = frame.origin
-        size = frame.size
+        let failure = element.setWrappedValue(.size, frame.size, .cgSize)
+            ?? element.setWrappedValue(.position, frame.origin, .cgPoint)
+            ?? element.setWrappedValue(.size, frame.size, .cgSize)
 
         if hadEnhancedUI {
             app?.setValue(.enhancedUserInterface, kCFBooleanTrue)
         }
+        return failure
     }
 
     static func == (lhs: WindowElement, rhs: WindowElement) -> Bool {
@@ -189,12 +219,12 @@ enum WindowControl {
     // MARK: Accessibility permission
 
     /// Actions waiting for the user to grant Accessibility permission, in
-    /// click order. Kept short-lived: the poll gives up after 30s so a
+    /// click order. Kept short-lived: the poll gives up after 60s so a
     /// grant minutes later can't replay a long-forgotten click.
     private static var pendingActions: [(action: @MainActor () -> Void, onUnavailable: @MainActor () -> Void)] = []
 
     /// Runs `action` if Accessibility permission is granted. Otherwise shows
-    /// the system prompt and polls for the grant for up to 30s, running every
+    /// the system prompt and polls for the grant for up to 60s, running every
     /// queued action in click order as soon as permission appears. On
     /// timeout, each queued action's `onUnavailable` fires instead — no
     /// click is ever silently swallowed or replayed stale.
@@ -213,7 +243,7 @@ enum WindowControl {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(options)
         guard startPolling else { return }
-        poll(every: 1, attempts: 30, step: {
+        poll(every: 1, attempts: 60, step: {
             guard AXIsProcessTrusted() else { return false }
             let queued = pendingActions
             pendingActions = []
@@ -232,15 +262,11 @@ enum WindowControl {
         NSRunningApplication.runningApplications(withBundleIdentifier: terminalBundleId).first
     }
 
-    private static func terminalWindowElements() -> [WindowElement] {
-        guard let app = terminalApp else { return [] }
-        let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        guard let windows = appElement.getValue(.windows) as? [AXUIElement] else { return [] }
-        return windows.map(WindowElement.init)
-    }
-
-    private static func terminalWindowElement(withId windowId: CGWindowID) -> WindowElement? {
-        terminalWindowElements().first { $0.windowId == windowId }
+    private static func terminalWindowElements() -> Result<[WindowElement], AccessFailure> {
+        guard let app = terminalApp else { return .success([]) }
+        let result = AXUIElementCreateApplication(app.processIdentifier).read(.windows)
+        if let failure = result.failure { return .failure(failure) }
+        return .success((result.value as? [AXUIElement] ?? []).map(WindowElement.init))
     }
 
     private static func focusedTerminalWindowElement() -> WindowElement? {
@@ -293,61 +319,89 @@ enum WindowControl {
         WindowLayoutState.shared.canRestore = layoutHistory.canRestore
     }
 
-    /// Switches between the user's layout and the arranged one.
-    static func restoreLastLayout() {
+    /// Switches between the user's layout and the arranged one. Returns why if
+    /// some windows couldn't be moved; those are tried again next time.
+    static func restoreLastLayout() -> AccessFailure? {
+        var failure: AccessFailure?
         layoutHistory.restore(
             currentFrame: { window in
+                // After one failure the rest would fail too, each after a wait.
+                guard failure == nil else { return .unreachable }
                 let frame = window.frame
-                return frame.isNull ? nil : frame
+                guard frame.isNull else { return .frame(frame) }
+                failure = window.accessFailure
+                return failure == nil ? .closed : .unreachable
             },
             setFrame: { window, frame in
-                window.setFrame(frame)
+                failure = window.setFrame(frame)
+                guard failure == nil else { return nil }
                 let actual = window.frame
                 return actual.isNull ? frame : actual
             }
         )
         WindowLayoutState.shared.canRestore = layoutHistory.canRestore
         terminalApp?.activate()
+        return failure
     }
 
     // MARK: Snap
 
-    private static func applySnap(_ window: WindowElement, to position: SnapPosition) {
+    private static func applySnap(_ window: WindowElement, to position: SnapPosition) -> AccessFailure? {
         let current = window.frame
-        guard !current.isNull, let visible = visibleScreenRect(for: current) else { return }
+        guard !current.isNull else { return window.accessFailure }
+        guard let visible = visibleScreenRect(for: current) else { return nil }
         let target = position.rect(in: visible, windowFrame: current)
         window.unminimizeIfNeeded()
-        window.setFrame(target)
+        let failure = window.setFrame(target)
         // Record the frame the window actually ended up with, not the one we
         // asked for — Terminal quantizes resizes to its character-cell grid
         // (verified live: requested 756x894, got 755x880), and the repeat-
         // action guard compares against real frames.
-        recordAction([.init(window: window, before: current, after: window.frame)])
+        // A window moved partway is recorded too, so Restore can undo it.
+        let after = window.frame
+        let assumed = failure == nil ? target : current
+        recordAction([.init(window: window, before: current, after: after.isNull ? assumed : after)])
         terminalApp?.activate()
+        return failure
     }
 
     /// Snaps the Terminal window with the given CGWindowID, polling briefly
     /// for it to appear in the AX window list (a just-created or
     /// just-raised window can lag). Call it only after raising the window:
     /// when ids can't be compared, Terminal's focused window is used. A
-    /// focused window with a different id is never moved; `onNotFound` runs.
+    /// focused window with a different id is never moved. `onFailure` receives
+    /// the reason, or nil when the window couldn't be found.
     static func snapTerminalWindow(
         withId windowId: CGWindowID?,
         to position: SnapPosition,
-        onNotFound: @escaping @MainActor () -> Void
+        onFailure: @escaping @MainActor (AccessFailure?) -> Void
     ) {
+        func snap(_ window: WindowElement) {
+            if let failure = applySnap(window, to: position) { onFailure(failure) }
+        }
         guard let windowId else {
-            guard let window = focusedTerminalWindowElement() else { return onNotFound() }
-            applySnap(window, to: position)
+            guard let window = focusedTerminalWindowElement() else { return onFailure(nil) }
+            snap(window)
             return
         }
+        var lastFailure: AccessFailure?
         poll(every: 0.3, attempts: 10, step: {
-            guard let window = terminalWindowElement(withId: windowId) else { return false }
-            applySnap(window, to: position)
-            return true
+            switch terminalWindowElements() {
+            case .success(let windows):
+                lastFailure = nil
+                guard let window = windows.first(where: { $0.windowId == windowId }) else { return false }
+                snap(window)
+                return true
+            case .failure(.refused):
+                onFailure(.refused)
+                return true
+            case .failure(let failure):
+                lastFailure = failure // Terminal may still be starting
+                return false
+            }
         }, onTimeout: {
-            guard let window = focusedTerminalWindowElement(), window.windowId == nil else { return onNotFound() }
-            applySnap(window, to: position)
+            guard let window = focusedTerminalWindowElement(), window.windowId == nil else { return onFailure(lastFailure) }
+            snap(window)
         })
     }
 
@@ -362,8 +416,8 @@ enum WindowControl {
     ///
     /// `completion` receives (tiled, skipped, droppedByCap, errorMessage) on
     /// the main thread. `skipped` and `droppedByCap` are described on
-    /// `TileTargets`; `errorMessage` is non-nil when the window query itself
-    /// failed (e.g. Automation permission denied).
+    /// `TileTargets`; `errorMessage` is non-nil when a permission is
+    /// missing or Terminal didn't answer, even if some windows were tiled.
     static func tileTerminalWindows(
         ttys: [String],
         completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void
@@ -417,7 +471,12 @@ enum WindowControl {
         }
         // Fetch each AX window's id and frame once — both are cross-process
         // calls that must not be repeated per planned window.
-        let axWindows = terminalWindowElements().map { (element: $0, id: $0.windowId, frame: $0.frame) }
+        let elements: [WindowElement]
+        switch terminalWindowElements() {
+        case .success(let windows): elements = windows
+        case .failure(let failure): return completion(0, 0, 0, failure.message)
+        }
+        let axWindows = elements.map { (element: $0, id: $0.windowId, frame: $0.frame) }
 
         // Terminal can see a window that AX doesn't — usually one on another
         // Space, whose windows the AX API doesn't vend.
@@ -439,17 +498,20 @@ enum WindowControl {
         }
 
         let cells = gridCells(count: targets.count, in: visible)
-        for (target, cell) in zip(targets, cells) {
+        var moves: [LayoutHistory<WindowElement>.Move] = []
+        var failure: AccessFailure?
+        for (target, cell) in zip(targets, cells) where failure == nil {
             target.window.unminimizeIfNeeded()
-            target.window.setFrame(cell)
+            failure = target.window.setFrame(cell)
+            let after = target.window.frame
+            let assumed = failure == nil ? cell : target.frame
+            moves.append(.init(window: target.window, before: target.frame, after: after.isNull ? assumed : after))
         }
         // Applied frames are read back after setting: Terminal quantizes
         // resizes to its character-cell grid, and the repeat-action guard
         // compares against the frames windows really have.
-        recordAction(targets.map {
-            .init(window: $0.window, before: $0.frame, after: $0.window.frame)
-        })
+        recordAction(moves)
         terminalApp?.activate()
-        completion(targets.count, selection.skipped, selection.droppedByCap, nil)
+        completion(moves.count, selection.skipped, selection.droppedByCap, failure?.message)
     }
 }

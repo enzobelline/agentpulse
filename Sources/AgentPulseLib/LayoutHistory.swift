@@ -36,11 +36,19 @@ public struct LayoutHistory<Window: Equatable> {
         var arranged: CGRect
         /// Moved by an earlier snap/tile, not the latest one.
         var isOlder = false
+        /// True while the window is in the user's own layout, after a Restore.
+        var showsOriginal = false
+    }
+
+    /// What asking a window for its frame found.
+    public enum Lookup {
+        case frame(CGRect)
+        case closed
+        /// The window may still exist, but macOS or its app didn't let us look.
+        case unreachable
     }
 
     private var entries: [Entry] = []
-    /// True while the user's own layout is showing, after a Restore.
-    private var showingOriginals = false
 
     public init() {}
 
@@ -54,7 +62,7 @@ public struct LayoutHistory<Window: Equatable> {
     /// one by one and then restoring brings them all back.
     public mutating func record(_ moves: [Move]) {
         guard !moves.isEmpty else { return }
-        let previous = showingOriginals ? [] : entries
+        let previous = entries.filter { !$0.showsOriginal }
 
         let moved = moves.map { move in
             let known = previous.first {
@@ -70,34 +78,45 @@ public struct LayoutHistory<Window: Equatable> {
             }
 
         entries = moved + older
-        showingOriginals = false
     }
 
-    /// Switches every remembered window to its other layout. `currentFrame`
-    /// returns nil for a window that no longer exists, which drops it.
-    /// `setFrame` moves the window and returns the frame it ended up with.
+    /// Switches every remembered window to its other layout. `setFrame` moves
+    /// the window and returns the frame it ended up with, or nil if it couldn't
+    /// be moved.
+    ///
+    /// Closed windows are dropped. A window that can't be reached or moved
+    /// keeps both its frames, and the next Restore tries it again.
     ///
     /// A window from an earlier action that the user has since moved by hand
     /// is where they want it, so it is left there and forgotten.
     public mutating func restore(
-        currentFrame: (Window) -> CGRect?,
-        setFrame: (Window, CGRect) -> CGRect
+        currentFrame: (Window) -> Lookup,
+        setFrame: (Window, CGRect) -> CGRect?
     ) {
+        // After a partly failed Restore, finish it rather than reversing it.
+        let toOriginals = entries.contains { !$0.showsOriginal }
         entries = entries.compactMap { entry in
-            guard let current = currentFrame(entry.window) else { return nil }
-            if !showingOriginals, entry.isOlder, !framesMatch(current, entry.arranged) { return nil }
+            if toOriginals, entry.showsOriginal { return entry }
+            let current: CGRect
+            switch currentFrame(entry.window) {
+            case .frame(let frame): current = frame
+            case .closed: return nil
+            case .unreachable: return entry
+            }
+            if toOriginals, entry.isOlder, !framesMatch(current, entry.arranged) { return nil }
+            guard let result = setFrame(entry.window, toOriginals ? entry.original : entry.arranged) else { return entry }
             var entry = entry
             // Save the layout being left as it is now, so manual tweaks
             // survive a round trip.
-            if showingOriginals {
-                entry.original = current
-                entry.arranged = setFrame(entry.window, entry.arranged)
-            } else {
+            if toOriginals {
                 entry.arranged = current
-                entry.original = setFrame(entry.window, entry.original)
+                entry.original = result
+            } else {
+                entry.original = current
+                entry.arranged = result
             }
+            entry.showsOriginal = toOriginals
             return entry
         }
-        showingOriginals = !entries.isEmpty && !showingOriginals
     }
 }

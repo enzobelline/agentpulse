@@ -152,12 +152,16 @@ AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 
 The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows". A snap that can't reach its window shows an alert and moves nothing.
 
+System Settings calls the Accessibility permission "Device Control and Data Access" in macOS 27.0 to 27.2 and "System & App Protection Override" from 27.3 (`windowControlPermissionName`). From 27.3 users can choose to be asked every time, so access can be refused partway: `AccessFailure` tells a refusal apart from a closed window, the action stops and says why, and Restore keeps the frames of every window it couldn't move.
+
+The global hotkey needs no permission: `GlobalHotkey.swift` registers the one shortcut with Carbon's `RegisterEventHotKey` instead of watching every key press.
+
 ### Snap, tile and restore
 
 - **Private API:** `WindowControl.swift` calls `_AXUIElementGetWindow` (HIServices, undocumented) to get an AX window's CGWindowID, the same technique Rectangle uses. When it returns no id, windows are matched by frame instead.
 - **Tile order** (`tileSortKey`): focused session, waiting, finished in the last 30 seconds, older done, running. Pinned breaks ties within a tier.
 - **Tile cap** (`defaultTileLimit`, 4): counts only windows that can be moved. Tabs sharing a window use one slot, and a window on another Space gives its slot to the next in order.
-- **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Windows moved by earlier actions stay in the history too, unless the user has since moved them by hand. Restore switches between the two layouts. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
+- **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Windows moved by earlier actions stay in the history too, unless the user has since moved them by hand. Restore switches between the two layouts, and finishes a partly failed Restore before switching back. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
 - **Focus Session** (`champion_session` in settings; "champion" in code): at most one session. It ranks first in the list and when tiling, and ends when cleared, replaced, dismissed, or the session exits.
 
 These are distinct from **terminal-notifier** which handles desktop notifications (banners). terminal-notifier and AppleScript serve completely different purposes:
