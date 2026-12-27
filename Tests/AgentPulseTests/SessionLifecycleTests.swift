@@ -17,7 +17,7 @@ struct SessionLifecycleTests {
 
     // MARK: - Helpers
 
-    private func session(status: String, pid: Int? = nil, summary: String? = nil, updatedAt: TimeInterval = 1000) -> Session {
+    private func session(status: String, pid: Int? = nil, summary: String? = nil, updatedAt: TimeInterval = Date().timeIntervalSince1970) -> Session {
         Session(name: "test", status: status, updatedAt: updatedAt, summary: summary, pid: pid)
     }
 
@@ -169,13 +169,13 @@ struct SessionLifecycleTests {
     @Test("Pinned, focused and renamed sessions are never auto-cleared")
     func ttlKeepsUserMarkedSessions() {
         let now: TimeInterval = 100_000
-        var renamed = Session(name: "a", status: "done", updatedAt: 0)
+        var renamed = Session(name: "a", status: "done", updatedAt: 0, pid: 1)
         renamed.displayName = "My session"
         var emptyName = Session(name: "a", status: "done", updatedAt: 0)
         emptyName.displayName = ""
         let sessions: [String: Session] = [
-            "pinned": Session(name: "a", status: "done", updatedAt: 0),
-            "focused": Session(name: "a", status: "done", updatedAt: 0),
+            "pinned": Session(name: "a", status: "done", updatedAt: 0, pid: 1),
+            "focused": Session(name: "a", status: "done", updatedAt: 0, pid: 1),
             "renamed": renamed,
             "empty_name": emptyName,
             "plain": Session(name: "a", status: "done", updatedAt: 0),
@@ -192,6 +192,25 @@ struct SessionLifecycleTests {
         var dead = Session(name: "a", status: "done", updatedAt: 0, pid: 999_999)
         dead.displayName = "My session"
         #expect(reapStaleSessions(["s1": dead]).isEmpty)
+    }
+
+    @Test("A renamed session without a process ID still expires, as nothing else would remove it")
+    func markedSessionWithoutPidExpires() {
+        var renamed = Session(name: "a", status: "done", updatedAt: 0)
+        renamed.displayName = "My session"
+        #expect(expiredSessionKeys(["s1": renamed], ttlMinutes: 5, now: 100_000) == ["s1"])
+    }
+
+    @Test("A reused process ID counts as a dead process")
+    func reusedPidIsReaped() {
+        let weekAgo = Date().timeIntervalSince1970 - 7 * 86400
+        // This test process started long after the session was last seen
+        #expect(!isProcessAlive(Int(getpid()), lastSeen: weekAgo))
+        #expect(isProcessAlive(Int(getpid()), lastSeen: Date().timeIntervalSince1970))
+        #expect(!isProcessAlive(Int.max, lastSeen: weekAgo))
+        var renamed = session(status: "done", pid: Int(getpid()), updatedAt: weekAgo)
+        renamed.displayName = "My session"
+        #expect(reapStaleSessions(["s1": renamed]).isEmpty)
     }
 
     @Test("Mixed sessions: only done past TTL expired")

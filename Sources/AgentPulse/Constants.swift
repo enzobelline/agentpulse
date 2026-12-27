@@ -6,6 +6,9 @@ enum Constants {
         return "\(home)/.claude/session-status.json"
     }()
 
+    /// Held by both the app and update_status.py while writing shared files.
+    static let lockFile = statusFile + ".lock"
+
     static let claudeDir: String = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "\(home)/.claude"

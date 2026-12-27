@@ -53,6 +53,12 @@ struct StatusLatencyTests {
         #expect(transitions[0].newStatus == "running")
     }
 
+    @Test("App launch → nothing is news except sessions to record")
+    func firstLoad() {
+        let new = ["d": session(status: "done"), "w": session(status: "waiting"), "c": session(status: "closed")]
+        #expect(detectStatusTransitions(old: nil, new: new).map(\.key) == ["c"])
+    }
+
     @Test("Session removed → no transition (removal is not in new snapshot)")
     func removedSession() {
         let old = ["s1": session(status: "running")]

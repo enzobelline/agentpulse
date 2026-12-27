@@ -4,17 +4,20 @@ import AgentPulseLib
 @MainActor
 final class SessionHistory {
     static let shared = SessionHistory()
-    private let maxEntries = 50
+    private let file = HistoryFile(
+        path: "\(Constants.claudeDir)/session-history.json",
+        lockPath: Constants.lockFile
+    )
 
-    private var historyFile: String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return "\(home)/.claude/session-history.json"
-    }
+    private let shadow = ShadowFile(
+        path: "\(Constants.claudeDir)/session-shadow.json",
+        lockPath: Constants.lockFile
+    )
 
     private init() {}
 
+    /// If saving fails, the shadow copy stays and `recordLeftovers` retries.
     func addEntry(from session: Session, key: String) {
-        let existing = load()
         let entry = HistoryEntry(
             symbol: session.symbol ?? "?",
             directory: session.directory ?? session.name,
@@ -27,46 +30,34 @@ final class SessionHistory {
             keywords: session.keywords,
             promptTimeline: session.promptTimeline
         )
-        let updated = applyHistoryEntry(entry, to: existing, maxEntries: maxEntries)
-        save(updated)
+        if file.add(entry) { shadow.removeEnded([key]) }
     }
 
-    func load() -> [HistoryEntry] {
-        guard FileManager.default.fileExists(atPath: historyFile) else { return [] }
-        do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: historyFile))
-            let entries = try JSONDecoder().decode([HistoryEntry].self, from: data)
-            return Array(entries.prefix(maxEntries))
-        } catch {
-            return []
+    /// Records sessions that ended after leaving the list without the hook
+    /// saving them. `listed` ones are left to the reaper.
+    func recordLeftovers(listed: Set<String>) {
+        let ended = shadow.endedSessions().filter { !listed.contains($0.key) }
+        guard !ended.isEmpty else { return }
+        let recordedAt = Dictionary(load().map { ($0.sessionId, $0.endedAt) }, uniquingKeysWith: max)
+        for (key, session) in ended {
+            // An older entry is from before the session was resumed
+            let isRecorded = (recordedAt[key] ?? 0) >= session.updatedAt
+            if !isRecorded, shouldRecordToHistory(session: session, sessionId: key, existingIds: [], pidAlive: false) {
+                addEntry(from: session, key: key)
+            } else {
+                shadow.removeEnded([key])
+            }
         }
     }
 
-    func removeEntry(at index: Int) {
-        var entries = load()
-        guard index >= 0, index < entries.count else { return }
-        entries.remove(at: index)
-        save(entries)
-    }
+    func rename(_ sessionId: String, to name: String?) { shadow.rename(sessionId, to: name) }
 
-    func removeEntry(sessionId: String) {
-        var entries = load()
-        entries.removeAll { $0.sessionId == sessionId }
-        save(entries)
-    }
+    func load() -> [HistoryEntry] { file.load() }
+
+    func removeEntry(sessionId: String) { file.remove(sessionId: sessionId) }
 
     func clearAll() {
-        save([])
-    }
-
-    private func save(_ entries: [HistoryEntry]) {
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(entries)
-            try data.write(to: URL(fileURLWithPath: historyFile))
-        } catch {
-            // Ignore
-        }
+        file.clear()
+        shadow.removeEnded(nil)
     }
 }

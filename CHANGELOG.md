@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed
+- Session history could lose entries, or be replaced by a single one, when
+  sessions closed while the app was saving. A damaged history file is now copied
+  aside instead of overwritten.
+- Closing a session with a long transcript could leave it out of history. The
+  entry is now saved before its cost and model are worked out.
+- Sessions that were compacted and then closed never reached history.
+- Sessions that left the list before Claude exited could be missing from
+  history if the exit hook was interrupted or ran more than a day later.
+- Renaming or un-naming a session is no longer undone when it closes.
+- Clear History also deletes backup copies of the history, and the history file
+  stays readable only by you.
+- Starting the app no longer repeats alerts for sessions that had already
+  finished, or alerts when notifications are off.
+- A background subagent's permission prompt stays visible after the main turn
+  ends. Run `./install.sh` again to add the new `SubagentStop` hook.
 - "Waiting" now ends as soon as you answer a permission prompt, instead of when
   the approved tool finishes. Dismissing a prompt with Esc no longer leaves the
   session stuck on "waiting".

@@ -7,15 +7,19 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import time
+from contextlib import contextmanager
 
 STATUS_FILE = os.path.expanduser("~/.claude/session-status.json")
 HISTORY_FILE = os.path.expanduser("~/.claude/session-history.json")
 SHADOW_FILE = os.path.expanduser("~/.claude/session-shadow.json")
 PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
 MAX_HISTORY = 50
-SHADOW_MAX_AGE = 86400  # 24 hours
+SHADOW_MAX_AGE = 30 * 86400  # for entries whose process is gone or unknown
+# Summaries that don't describe any work. Same list as placeholderSummaries in Swift.
+PLACEHOLDER_SUMMARIES = {"Processing...", "Needs permission", "Session started", "Process ended", "Finished"}
 CONTEXT_TAIL_BYTES = 65536  # 64KB tail read covers ~10 recent assistant turns
 
 DEFAULT_SYMBOLS = [
@@ -115,39 +119,93 @@ def _load_shadow():
     return {}
 
 
-def _save_shadow(shadow):
-    """Write shadow file atomically."""
-    tmp = SHADOW_FILE + ".tmp"
+def _write_private(path, data, indent):
+    """Replace a JSON file in one step, readable only by the user."""
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(shadow, f, indent=2)
-    os.replace(tmp, SHADOW_FILE)
+        os.fchmod(f.fileno(), 0o600)
+        json.dump(data, f, indent=indent)
+    os.replace(tmp, path)
+
+
+def _save_shadow(shadow):
+    _write_private(SHADOW_FILE, shadow, 2)
 
 
 def update_shadow(session_key, fields):
-    """Merge fields into a session's shadow entry. Prunes stale entries."""
+    """Merge fields into a session's shadow entry. Prunes stale entries.
+
+    Once a session leaves the list, this is the only copy of it until it
+    reaches history, so entries stay while their process is alive. The app
+    records entries whose process has died (ShadowFile in AgentPulseLib).
+    """
     shadow = _load_shadow()
     entry = shadow.get(session_key, {})
     entry.update(fields)
     entry["_updated"] = time.time()
     shadow[session_key] = entry
-    # Prune entries older than 24h
     now = time.time()
     shadow = {k: v for k, v in shadow.items()
-              if now - v.get("_updated", 0) < SHADOW_MAX_AGE}
+              if now - v.get("_updated", 0) < SHADOW_MAX_AGE
+              or (v.get("pid") and _is_pid_alive(v["pid"]))}
     _save_shadow(shadow)
 
 
 def pop_shadow(session_key):
-    """Read and remove a session's shadow entry. Returns the entry or {}."""
+    """Remove a session's shadow entry."""
     shadow = _load_shadow()
-    entry = shadow.pop(session_key, {})
-    entry.pop("_updated", None)
-    _save_shadow(shadow)
-    return entry
+    if shadow.pop(session_key, None) is not None:
+        _save_shadow(shadow)
+
+
+FINAL_KEYS = ("final_cost", "final_context_pct", "model", "turn_count")
+
+
+@contextmanager
+def shared_lock():
+    """Hold the lock shared with the Swift app. Not reentrant."""
+    os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
+    with open(STATUS_FILE + ".lock", "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def load_history():
+    """Read the history file. Call with the lock held.
+
+    A damaged file is copied aside first, because the next write replaces it.
+    Raises OSError if it can't be read or copied, so callers don't overwrite it.
+    """
+    if not os.path.exists(HISTORY_FILE):
+        return []
+    with open(HISTORY_FILE, "rb") as f:
+        raw = f.read()
+    try:
+        items = json.loads(raw)
+    except ValueError:  # covers bad JSON and bad UTF-8
+        items = None
+    entries = [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
+    if not isinstance(items, list) or len(entries) != len(items):
+        copy = f"{HISTORY_FILE}.damaged-{int(time.time())}"
+        if not os.path.exists(copy):
+            shutil.copy2(HISTORY_FILE, copy)
+    return entries
+
+
+def save_history(history):
+    """Replace the history file in one step. Call with the lock held."""
+    _write_private(HISTORY_FILE, history[:MAX_HISTORY], 4)
 
 
 def record_to_history(session, session_key, now):
-    """Write a session to the history file (dedup by session_id)."""
+    """Write a session to the history file (dedup by session_id).
+
+    Call with the lock held. Cost and model come later (see
+    add_final_metrics), so a slow transcript can't cost us the entry.
+    """
     entry = {
         "symbol": session.get("symbol", "?"),
         "directory": session.get("directory", ""),
@@ -156,48 +214,37 @@ def record_to_history(session, session_key, now):
         "started_at": session.get("started_at", now),
         "ended_at": now,
     }
-    last_msg = session.get("last_message")
-    if last_msg:
-        entry["last_message"] = last_msg
-    display_name = session.get("display_name")
-    if display_name:
-        entry["display_name"] = display_name
-    keywords = session.get("keywords")
-    if keywords:
-        entry["keywords"] = keywords
-    timeline = session.get("prompt_timeline")
-    if timeline:
-        entry["prompt_timeline"] = timeline
-    # Compute finals from the transcript (cost, turns, context at close, model)
-    finals = compute_final_metrics(session_key)
-    if finals:
-        if finals.get("final_cost") is not None:
-            entry["final_cost"] = finals["final_cost"]
-        if finals.get("final_context_pct") is not None:
-            entry["final_context_pct"] = finals["final_context_pct"]
-        if finals.get("model"):
-            entry["model"] = finals["model"]
-        if finals.get("turn_count"):
-            entry["turn_count"] = finals["turn_count"]
-    # Read existing history
-    history = []
-    if os.path.exists(HISTORY_FILE):
-        try:
-            with open(HISTORY_FILE, "r") as f:
-                history = json.load(f)
-        except (json.JSONDecodeError, IOError):
-            pass
-    # Dedup: replace existing entry with updated data (latest wins)
-    history = [h for h in history if h.get("session_id") != session_key]
-    # Prepend and cap
-    history = [entry] + history
-    if len(history) > MAX_HISTORY:
-        history = history[:MAX_HISTORY]
-    # Write atomically
-    tmp = HISTORY_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(history, f, indent=4)
-    os.replace(tmp, HISTORY_FILE)
+    for key in ("last_message", "display_name", "keywords", "prompt_timeline"):
+        if session.get(key):
+            entry[key] = session[key]
+    history = load_history()
+    for old in history:
+        if old.get("session_id") == session_key:
+            for k in FINAL_KEYS + ("display_name",):
+                if old.get(k) is not None:
+                    entry.setdefault(k, old[k])
+    save_history([entry] + [h for h in history if h.get("session_id") != session_key])
+
+
+def add_final_metrics(session_key):
+    """Add cost, model, turns and context % to a recorded session.
+
+    Scans the whole transcript, so call it without the lock.
+    """
+    try:
+        finals = compute_final_metrics(session_key)
+    except (TypeError, ValueError, AttributeError):
+        return  # an odd transcript line; the entry itself is already saved
+    finals = {k: v for k, v in (finals or {}).items() if v is not None}
+    if not finals:
+        return
+    with shared_lock():
+        history = load_history()
+        for entry in history:
+            if entry.get("session_id") == session_key:
+                entry.update(finals)
+                save_history(history)
+                return
 
 
 def extract_activity(stdin_data):
@@ -690,7 +737,8 @@ def _find_call(calls, call):
     same_tool = [c for c in calls
                  if (c.get("agent"), c.get("tool")) == (call["agent"], call["tool"])
                  and not (c.get("id") and call["id"])]
-    for c in same_tool:
+    # Newest first: a refused call never finishes, so an old one may linger
+    for c in reversed(same_tool):
         if c.get("input") == call["input"]:
             return c
     return same_tool[-1] if same_tool else None
@@ -728,9 +776,31 @@ def track_permissions(session, status, stdin_data, now):
             pending = [p for p in pending if p is not finished]
         if event != "PermissionRequest" and pending and session.get("status") in ("waiting", "running"):
             status = session["status"]
+    elif event == "SubagentStop":
+        # Also fires for Claude's internal helpers, even after Stop, so it only
+        # changes the status if this subagent held the last open prompt.
+        agent = str(stdin_data.get("agent_id") or "")
+        open_tools = [t for t in open_tools if t.get("agent") != agent]
+        left = [p for p in pending if p.get("agent") != agent]
+        answered = pending and not left and session.get("status") == "waiting"
+        status = "running" if answered else session.get("status", status)
+        pending = left
     else:
-        # A new prompt, a finished turn or a restart: nothing is pending.
-        open_tools, pending = [], []
+        # A turn started or ended. Only background subagents carry on across
+        # that; Stop lists the ones still running.
+        if event == "Stop":
+            tasks = stdin_data.get("background_tasks") or []
+            alive = {t.get("id") for t in tasks if isinstance(t, dict)}
+        elif event == "UserPromptSubmit" or stdin_data.get("source") == "compact":
+            alive = {c.get("agent") for c in open_tools + pending}
+        else:
+            alive = set()
+        open_tools = [t for t in open_tools if t.get("agent") and t["agent"] in alive]
+        pending = [p for p in pending if p.get("agent") and p["agent"] in alive]
+        if session.get("status") == "waiting" and pending:
+            status = "waiting"
+        else:
+            pending = []
 
     for key, calls in (("open_tools", open_tools), ("pending_permissions", pending)):
         if calls:
@@ -760,169 +830,185 @@ def update_status(status, summary=None, stdin_data=None):
     if tty_env and tty_env not in ("??", "?", "not a tty", ""):
         tty_path = f"/dev/{tty_env}"
 
-    # Ensure directory exists
-    os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
+    history_failed = False
 
-    # Use file lock for atomic read-modify-write
-    lock_path = STATUS_FILE + ".lock"
-    with open(lock_path, "w") as lock_file:
-        fcntl.flock(lock_file, fcntl.LOCK_EX)
-        try:
-            # Load existing data
-            data = {"sessions": {}, "settings": {}}
-            if os.path.exists(STATUS_FILE):
+    with shared_lock():
+        # Load existing data
+        data = {"sessions": {}, "settings": {}}
+        if os.path.exists(STATUS_FILE):
+            try:
+                with open(STATUS_FILE, "r") as f:
+                    data = json.load(f)
+            except (json.JSONDecodeError, IOError):
+                pass
+
+        sessions = data.get("sessions", {})
+
+        # Dedup by TTY: if another session owns this TTY, it's stale
+        # (e.g. user exited and resumed in the same terminal tab)
+        if tty_path and status != "closed":
+            for key in list(sessions.keys()):
+                if key != session_key and sessions[key].get("tty") == tty_path:
+                    release_symbol(data, key)
+                    sessions.pop(key)
+
+        if status == "closed":
+            # Read session data from shadow file — independent of
+            # the status file which the Swift reaper may have already cleared.
+            shadow_data = _load_shadow().get(session_key, {})
+            shadow_data.pop("_updated", None)
+            now = time.time()
+            # Merge: shadow data is authoritative, fill gaps from status file
+            file_session = sessions.get(session_key, {})
+            session = {**file_session, **shadow_data}
+            if file_session:  # the app renames sessions there
+                session["display_name"] = file_session.get("display_name")
+            # Backfill minimum fields
+            if "directory" not in session:
+                session["directory"] = cwd
+            if "name" not in session:
+                session["name"] = name
+            if "started_at" not in session:
+                session["started_at"] = now
+            if "symbol" not in session:
+                session["symbol"] = assign_symbol(data, session_key)
+            # Write to history if session has a real summary
+            summary_val = session.get("summary")
+            if summary_val and summary_val not in PLACEHOLDER_SUMMARIES:
                 try:
-                    with open(STATUS_FILE, "r") as f:
-                        data = json.load(f)
-                except (json.JSONDecodeError, IOError):
-                    pass
-
-            sessions = data.get("sessions", {})
-
-            # Dedup by TTY: if another session owns this TTY, it's stale
-            # (e.g. user exited and resumed in the same terminal tab)
-            if tty_path and status != "closed":
-                for key in list(sessions.keys()):
-                    if key != session_key and sessions[key].get("tty") == tty_path:
-                        release_symbol(data, key)
-                        sessions.pop(key)
-
-            if status == "closed":
-                # Read session data from shadow file — independent of
-                # the status file which the Swift reaper may have already cleared.
-                shadow_data = pop_shadow(session_key)
-                now = time.time()
-                # Merge: shadow data is authoritative, fill gaps from status file
-                file_session = sessions.get(session_key, {})
-                session = {**file_session, **shadow_data}
-                # Backfill minimum fields
-                if "directory" not in session:
-                    session["directory"] = cwd
-                if "name" not in session:
-                    session["name"] = name
-                if "started_at" not in session:
-                    session["started_at"] = now
-                if "symbol" not in session:
-                    session["symbol"] = assign_symbol(data, session_key)
-                # Write to history if session has a real summary
-                summary_val = session.get("summary")
-                placeholders = {"Processing...", "Needs permission", "Session started", "Process ended", "Finished"}
-                if summary_val and summary_val not in placeholders:
                     record_to_history(session, session_key, now)
-                # Remove session from status file (and release symbol)
+                except OSError as e:
+                    history_failed = True
+                    print(f"AgentPulse: history not saved: {e}", file=sys.stderr)
+            # If that failed, keep the session: the app retries once Claude exits
+            if not history_failed:
+                pop_shadow(session_key)
                 sessions.pop(session_key, None)
                 release_symbol(data, session_key)
-            else:
-                session = sessions.get(session_key, {})
-                # Don't let agent worktree paths overwrite the real directory
-                # (Claude Code Agent tool shares session ID with parent)
-                if "directory" not in session or "/.claude/worktrees/agent-" not in cwd:
-                    session["directory"] = cwd
-                    session["name"] = name
-                now = time.time()
-                status = track_permissions(session, status, stdin_data, now)
-                still_waiting = (status == "waiting" and session.get("status") == "waiting"
-                                 and stdin_data.get("hook_event_name") != "PermissionRequest")
+        elif stdin_data.get("hook_event_name") == "SubagentStop":
+            session = sessions.get(session_key)
+            if session is None:
+                return
+            now = time.time()
+            status = track_permissions(session, status, stdin_data, now)
+            if status != session.get("status"):
                 session["status"] = status
-                # Unrelated tool events don't reset how long a session has waited
-                if not still_waiting or "updated_at" not in session:
-                    session["updated_at"] = now
-                session["pid"] = pid
-                if tty_path:
-                    session["tty"] = tty_path
-                if "started_at" not in session:
-                    session["started_at"] = session["updated_at"]
-                if "sequence_num" not in session:
-                    session["sequence_num"] = next_sequence_num(sessions, cwd)
+                session["updated_at"] = now
+        else:
+            session = sessions.get(session_key, {})
+            # Don't let agent worktree paths overwrite the real directory
+            # (Claude Code Agent tool shares session ID with parent)
+            if "directory" not in session or "/.claude/worktrees/agent-" not in cwd:
+                session["directory"] = cwd
+                session["name"] = name
+            now = time.time()
+            status = track_permissions(session, status, stdin_data, now)
+            still_waiting = (status == "waiting" and session.get("status") == "waiting"
+                             and stdin_data.get("hook_event_name") != "PermissionRequest")
+            session["status"] = status
+            # Unrelated tool events don't reset how long a session has waited
+            if not still_waiting or "updated_at" not in session:
+                session["updated_at"] = now
+            session["pid"] = pid
+            if tty_path:
+                session["tty"] = tty_path
+            if "started_at" not in session:
+                session["started_at"] = session["updated_at"]
+            if "sequence_num" not in session:
+                session["sequence_num"] = next_sequence_num(sessions, cwd)
 
-                # Assign a symbol once per session
-                if "symbol" not in session:
-                    session["symbol"] = assign_symbol(data, session_key)
+            # Assign a symbol once per session
+            if "symbol" not in session:
+                session["symbol"] = assign_symbol(data, session_key)
 
-                # Context window usage from the session transcript
-                pct = compute_context_pct(session_key, session)
-                if pct is not None:
-                    session["context_pct"] = pct
+            # Context window usage from the session transcript
+            pct = compute_context_pct(session_key, session)
+            if pct is not None:
+                session["context_pct"] = pct
 
-                # Keyword extraction
-                session["keywords"] = extract_keywords(stdin_data, session.get("keywords"))
+            # Keyword extraction
+            session["keywords"] = extract_keywords(stdin_data, session.get("keywords"))
 
-                # Activity capture from PostToolUse
-                activity = extract_activity(stdin_data)
-                if activity:
-                    session["activity"] = activity
-                elif status != "running":
-                    session.pop("activity", None)
+            # Activity capture from PostToolUse
+            activity = extract_activity(stdin_data)
+            if activity:
+                session["activity"] = activity
+            elif status != "running":
+                session.pop("activity", None)
 
-                # Last assistant message capture from Stop
-                last_msg = stdin_data.get("last_assistant_message")
-                if last_msg and isinstance(last_msg, str):
-                    # Truncate to ~500 chars for storage
-                    if len(last_msg) > 500:
-                        last_msg = last_msg[:500].rsplit(" ", 1)[0] + "…"
-                    session["last_message"] = last_msg
+            # Last assistant message capture from Stop
+            last_msg = stdin_data.get("last_assistant_message")
+            if last_msg and isinstance(last_msg, str):
+                # Truncate to ~500 chars for storage
+                if len(last_msg) > 500:
+                    last_msg = last_msg[:500].rsplit(" ", 1)[0] + "…"
+                session["last_message"] = last_msg
 
-                # Prompt capture from UserPromptSubmit
-                prompt_summary = extract_prompt_summary(stdin_data)
-                if prompt_summary:
-                    session["summary"] = prompt_summary
-                    session.pop("activity", None)  # Clear activity on new prompt
-                    # Accumulate prompt timeline (last 20 prompts)
-                    timeline = session.get("prompt_timeline", [])
-                    timeline.append(prompt_summary)
-                    session["prompt_timeline"] = timeline[-20:]
-                elif summary:
-                    session["summary"] = summary
-                elif "summary" not in session or session.get("summary") in (
-                    "Processing...", "Needs permission", None
-                ):
-                    # Only set generic summaries if no meaningful one exists
-                    if status == "running":
-                        session["summary"] = "Processing..."
-                    elif status == "waiting":
-                        session["summary"] = "Needs permission"
-                    elif status == "done" and session.get("summary") in (None, "Processing...", "Needs permission"):
-                        session["summary"] = "Finished"
+            # Prompt capture from UserPromptSubmit
+            prompt_summary = extract_prompt_summary(stdin_data)
+            if prompt_summary:
+                session["summary"] = prompt_summary
+                session.pop("activity", None)  # Clear activity on new prompt
+                # Accumulate prompt timeline (last 20 prompts)
+                timeline = session.get("prompt_timeline", [])
+                timeline.append(prompt_summary)
+                session["prompt_timeline"] = timeline[-20:]
+            elif summary and session.get("summary") in PLACEHOLDER_SUMMARIES | {None}:
+                session["summary"] = summary
+            elif "summary" not in session or session.get("summary") in (
+                "Processing...", "Needs permission", None
+            ):
+                # Only set generic summaries if no meaningful one exists
+                if status == "running":
+                    session["summary"] = "Processing..."
+                elif status == "waiting":
+                    session["summary"] = "Needs permission"
+                elif status == "done" and session.get("summary") in (None, "Processing...", "Needs permission"):
+                    session["summary"] = "Finished"
 
-                sessions[session_key] = session
+            sessions[session_key] = session
 
-                # Update shadow file for history recording (skip high-frequency tool events — no history data)
-                hook_event = stdin_data.get("hook_event_name", "")
-                if hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
-                    shadow_fields = {
-                        "directory": session.get("directory", cwd),
-                        "name": session.get("name", name),
-                        "started_at": session.get("started_at"),
-                    }
-                    sym = session.get("symbol")
-                    if sym:
-                        shadow_fields["symbol"] = sym
-                    s = session.get("summary")
-                    if s:
-                        shadow_fields["summary"] = s
-                    lm = session.get("last_message")
-                    if lm:
-                        shadow_fields["last_message"] = lm
-                    dn = session.get("display_name")
-                    if dn:
-                        shadow_fields["display_name"] = dn
-                    kw = session.get("keywords")
-                    if kw:
-                        shadow_fields["keywords"] = kw
-                    pt = session.get("prompt_timeline")
-                    if pt:
-                        shadow_fields["prompt_timeline"] = pt
-                    update_shadow(session_key, shadow_fields)
+            # Update shadow file for history recording (skip high-frequency tool events — no history data)
+            hook_event = stdin_data.get("hook_event_name", "")
+            if hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
+                shadow_fields = {
+                    "directory": session.get("directory", cwd),
+                    "name": session.get("name", name),
+                    "started_at": session.get("started_at"),
+                    "pid": pid,
+                    "display_name": session.get("display_name"),
+                }
+                sym = session.get("symbol")
+                if sym:
+                    shadow_fields["symbol"] = sym
+                s = session.get("summary")
+                if s:
+                    shadow_fields["summary"] = s
+                lm = session.get("last_message")
+                if lm:
+                    shadow_fields["last_message"] = lm
+                kw = session.get("keywords")
+                if kw:
+                    shadow_fields["keywords"] = kw
+                pt = session.get("prompt_timeline")
+                if pt:
+                    shadow_fields["prompt_timeline"] = pt
+                update_shadow(session_key, shadow_fields)
 
-            data["sessions"] = sessions
+        data["sessions"] = sessions
 
-            # Write atomically
-            tmp_file = STATUS_FILE + ".tmp"
-            with open(tmp_file, "w") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_file, STATUS_FILE)
-        finally:
-            fcntl.flock(lock_file, fcntl.LOCK_UN)
+        # Write atomically
+        tmp_file = STATUS_FILE + ".tmp"
+        with open(tmp_file, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_file, STATUS_FILE)
+
+    # Also when the app recorded the session first: it can't work out the cost
+    if status == "closed" and not history_failed:
+        try:
+            add_final_metrics(session_key)
+        except OSError as e:
+            print(f"AgentPulse: cost not saved: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ This document covers the internal architecture decisions, data flows, and hard-w
 
 ### How Claude Code hooks work
 
-Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
+Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SubagentStop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
 
 ### The hook chain
 
@@ -195,6 +195,7 @@ PostToolUse       → "running"     (captures tool activity)
 PostToolUseFailure→ "running"     (ends "waiting" if this tool asked)
 PermissionRequest → "waiting"     (notification sent)
 Stop              → "done"        (notification sent, session still alive in terminal)
+SubagentStop      → unchanged     (ends "waiting" if that subagent held the last open prompt)
   ↕ user types another prompt → back to "running"
 SessionEnd       → "closed"      (recorded to history, then removed from active sessions)
 ```
@@ -203,12 +204,22 @@ SessionEnd       → "closed"      (recorded to history, then removed from activ
 
 ### Session history and resume
 
-When a session transitions to "closed", the Swift app:
-1. Checks if the session had a real user prompt (not a placeholder like "Session started")
-2. Records the session to `~/.claude/session-history.json` with `sessionId`, `lastMessage`, directory, etc.
-3. Removes the session from active sessions and releases its symbol
+History lives in `~/.claude/session-history.json`, newest first, up to 50 entries. Sessions without a real prompt are skipped. Two writers share it:
 
-**Important:** The "closed" handler runs unconditionally — it is NOT gated behind the notification/sound settings guard. This ensures history records even when notifications and sound are both disabled.
+- **`update_status.py`, on SessionEnd:** saves the entry, then scans the transcript and adds cost, model, turns and context %. The entry goes first because SessionEnd hooks get about 1.5 seconds in total and a long transcript could use that up.
+- **The Swift app, when the reaper finds a dead process:** covers exits where SessionEnd never fired. It keeps any cost, model and custom name already stored for that session.
+
+`session-shadow.json` is the safety net. The hook keeps a copy of each session there, with its process ID, and removes it only once the history entry is saved. A session can leave the list first (auto-clear, dismissal), so the app checks every 10 seconds for copies whose process has died and records them (`ShadowFile`, `recordLeftovers`). Copies stay while the process is alive, and for 30 days otherwise.
+
+Rules both follow (`HistoryFile` in AgentPulseLib; `load_history` and `save_history` in Python):
+
+1. Hold `session-status.json.lock` for the whole read, change and write. Neither helper is reentrant.
+2. Replace the file in one step, so nobody reads a half-written one.
+3. Copy a damaged file to `session-history.json.damaged-<time>` before replacing it, and keep every entry that still reads.
+4. Leave the file alone if it can't be opened.
+5. If saving fails, keep the session and its shadow copy, so the app can retry.
+
+**Clear** also deletes damaged copies, backfill backups, and shadow copies of sessions that have ended.
 
 Clicking a history entry runs `cd <directory> && claude --resume <sessionId>` in a new Terminal window. The `sessionId` from hooks IS the same UUID used by `claude --resume`.
 
@@ -262,13 +273,13 @@ if tty_path and status != "closed":
 
 ### Dead PID reaper (enhanced)
 
-The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`:
+The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`. A process that started after the session was last seen has reused the ID and counts as dead (`isProcessAlive`):
 
 | Session Status | PID Alive | Action |
 |---|---|---|
 | running/waiting | Dead | Mark as "done" (summary: "Process ended") |
 | done | Dead | **Remove entirely** + release symbol |
-| done | Alive | Keep (process still running or PID recycled) |
+| done | Alive | Keep |
 | any | No PID | Skip |
 
 Previously, "done" sessions with dead PIDs were kept indefinitely, requiring manual dismiss or TTL expiry. Now they auto-vanish.
@@ -277,7 +288,7 @@ Previously, "done" sessions with dead PIDs were kept indefinitely, requiring man
 
 ### Auto-clear
 
-`expiredSessionKeys` removes "done" sessions older than the auto-clear TTL (5 minutes by default), even if Claude is still open; the row returns on the next prompt. Pinned, focused and renamed sessions are exempt, because removing the row would discard those choices. The dead PID reaper still removes them when Claude exits.
+`expiredSessionKeys` removes "done" sessions older than the auto-clear TTL (5 minutes by default), even if Claude is still open; the row returns on the next prompt. Pinned, focused and renamed sessions are exempt, because removing the row would discard those choices. The dead PID reaper still removes them when Claude exits. It needs a process ID for that, so sessions without one do expire.
 
 ### Worktree session grouping
 
@@ -408,7 +419,7 @@ PreToolUse → PermissionRequest → [user answers: no hook] → [tool runs] →
 
 `PreToolUse` fires *before* the prompt, so it can't signal approval. Two mechanisms cover the gap:
 
-1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. A new prompt or a finished turn clears everything, and so does the same agent starting another tool more than 2 seconds later (the earlier call was denied).
+1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. Background subagents outlive the turn, so their prompts survive a new prompt or a compaction, and also `Stop` if its `background_tasks` still lists them. Everything else is cleared when a turn starts or ends. `SubagentStop` clears that subagent's prompts; it also fires for Claude's internal helpers, even after `Stop`, so it changes nothing else. A call is also cleared by the same agent starting another tool more than 2 seconds later (the earlier call was denied).
 2. **Asking Claude (`PermissionWatch` and `ClaudeStatusPoller`).** While a prompt is outstanding, the app runs `claude agents --json` (about 40 ms) every second, or every 3 seconds once approved. After Claude has reported "waiting", "busy" means approved and "idle" means dismissed. "Busy" is ignored until then, because some hosts may not report prompts.
 
 If `claude` isn't in a standard install location, or the command fails, the app relies on the hooks alone: an approved tool then shows "waiting" until it finishes.

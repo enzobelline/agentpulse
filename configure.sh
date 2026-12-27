@@ -97,6 +97,7 @@ desired = {
     "PostToolUseFailure": f"{script_dir}/run_update_status.sh running",
     "PermissionRequest":  f"{script_dir}/run_update_status.sh waiting",
     "Stop":               f"{script_dir}/run_update_status.sh done",
+    "SubagentStop":       f"{script_dir}/run_update_status.sh running",
     "SessionEnd":         f"{script_dir}/run_update_status.sh closed",
 }
 

@@ -18,7 +18,7 @@ import shutil
 import sys
 import time
 
-from update_status import HISTORY_FILE, compute_final_metrics
+from update_status import HISTORY_FILE, compute_final_metrics, load_history, save_history, shared_lock
 
 
 BACKUP_SUFFIX = ".pre-backfill-bak"
@@ -85,15 +85,14 @@ def main():
     shutil.copy2(HISTORY_FILE, backup)
     print(f"\nBacked up to {backup}")
 
-    # Merge in place
-    for idx, entry, finals in planned:
-        history[idx] = merge_finals(entry, finals)
-
-    # Atomic write
-    tmp = HISTORY_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(history, f, indent=4)
-    os.replace(tmp, HISTORY_FILE)
+    # Merge into the latest contents: sessions may have closed since we read it
+    finals_by_id = {entry["session_id"]: finals for _, entry, finals in planned}
+    with shared_lock():
+        history = load_history()
+        for entry in history:
+            if entry.get("session_id") in finals_by_id:
+                merge_finals(entry, finals_by_id[entry["session_id"]])
+        save_history(history)
     print(f"Wrote {len(planned)} updates to {HISTORY_FILE}")
 
 
