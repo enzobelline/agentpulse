@@ -58,7 +58,7 @@ Sessions needing attention (waiting/done) float to the top.
 - **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces)
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
-- **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus
+- **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)
 - **Project Grouping** — sessions grouped by directory when multiple projects are active
 - **One-Click Worktree** — create a sibling git worktree from any session's submenu
 - **Worktree Lineage** — worktree sessions display as `falcon → myproject`

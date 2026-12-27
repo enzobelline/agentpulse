@@ -4,8 +4,10 @@
 /// the main thread, captures stdout and stderr separately, checks the exit
 /// status, and delivers the result on the main thread — so callers can tell
 /// "script ran and found nothing" apart from "script failed" (e.g. a denied
-/// Apple Events Automation permission, TCC error -1743).
+/// Apple Events Automation permission, TCC error -1743). Pass untrusted text
+/// as `values`, never inside the script.
 
+import AgentPulseLib
 import Foundation
 
 enum Osascript {
@@ -22,12 +24,13 @@ enum Osascript {
 
     static func run(
         _ script: String,
+        values: [String] = [],
         completion: @escaping @MainActor @Sendable (Result<String, Failure>) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            process.arguments = ["-e", script]
+            process.arguments = osascriptArguments(script: script, values: values)
             let stdoutPipe = Pipe()
             let stderrPipe = Pipe()
             process.standardOutput = stdoutPipe

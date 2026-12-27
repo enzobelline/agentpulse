@@ -318,6 +318,14 @@ The group header shows the parent repo's basename. Worktree sessions display bot
 
 ## Notification Architecture
 
+### Clicking a banner
+
+terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
+
+### Untrusted text
+
+Folder names, prompts and summaries can contain anything. `ShellCommands.swift` builds every command that includes them: `shellQuote` for shells, and `on run argv` values for AppleScript. Never put such text inside a script.
+
 ### Four-state notification model
 
 Two independent toggles (`notificationsEnabled` + `soundEnabled`) produce four behaviors:

@@ -181,30 +181,7 @@ final class WorktreeManager {
             return
         }
 
-        openTerminal(directory: worktreePath, command: "claude")
-    }
-
-    // MARK: - Terminal
-
-    private func openTerminal(directory: String, command: String? = nil) {
-        var terminalCmd = "cd \"\(directory)\""
-        if let command, !command.isEmpty {
-            terminalCmd += " && \(command)"
-        }
-
-        let escaped = terminalCmd
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-            tell application "Terminal"
-                activate
-                do script "\(escaped)"
-            end tell
-            """
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        Osascript.run(openTerminalScript, values: [terminalCommand(directory: worktreePath, then: "claude")]) { _ in }
     }
 
     // MARK: - Helpers

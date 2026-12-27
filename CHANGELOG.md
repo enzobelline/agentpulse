@@ -6,7 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- A folder name containing shell syntax, such as `$(command)`, could run that
+  command when AgentPulse opened a Terminal there. Folder names are now always
+  treated as plain text, including in resume commands and new worktrees.
+- Session summaries can no longer run AppleScript through the basic
+  notifications used when `terminal-notifier` isn't installed.
+
 ### Fixed
+- Clicking a notification opens the session's Terminal tab. It did nothing
+  before. Requires `terminal-notifier`.
+- Notifications whose text starts with `[`, `{` or `-` no longer lose it.
 - Session history could lose entries, or be replaced by a single one, when
   sessions closed while the app was saving. A damaged history file is now copied
   aside instead of overwritten.

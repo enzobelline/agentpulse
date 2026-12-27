@@ -17,6 +17,13 @@ final class SessionActions {
         attachToSession(key: key)
     }
 
+    /// Opens the session whose banner was clicked. `notified` is the session
+    /// as it was when the banner appeared, used once it has left the list.
+    func openFromNotification(key: String, notified: Session?) {
+        guard let session = store.sessions[key] ?? notified else { return }
+        attach(to: session, key: key)
+    }
+
     private enum AttachScriptResult {
         case found(CGWindowID?)
         case notFound
@@ -30,7 +37,14 @@ final class SessionActions {
         key: String,
         then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
     ) {
-        let session = store.sessions[key]
+        attach(to: store.sessions[key], key: key, then: handle)
+    }
+
+    private func attach(
+        to session: Session?,
+        key: String,
+        then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
+    ) {
         // Try TTY attach for any status — the AppleScript's "not found" path
         // gracefully falls back to openTerminalAt if the window actually is gone.
         switch resolveAttachAction(session: session, sessionKey: key) {
@@ -88,16 +102,7 @@ final class SessionActions {
         _ path: String,
         then handle: @escaping @MainActor @Sendable (CGWindowID?) -> Void = { _ in }
     ) {
-        let escaped = path.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-            tell application "Terminal"
-                activate
-                do script "cd \\"\(escaped)\\""
-                return id of front window
-            end tell
-            """
-        Osascript.run(script) { result in
+        Osascript.run(openTerminalScript, values: [terminalCommand(directory: path)]) { result in
             guard case .success(let output) = result else {
                 handle(nil)
                 return
@@ -207,13 +212,6 @@ final class SessionActions {
 
     // MARK: - Resume (History)
 
-    private func shellEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-         .replacingOccurrences(of: "\"", with: "\\\"")
-         .replacingOccurrences(of: "$", with: "\\$")
-         .replacingOccurrences(of: "`", with: "\\`")
-    }
-
     private func isValidSessionId(_ id: String) -> Bool {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         return id.unicodeScalars.allSatisfy { allowed.contains($0) }
@@ -230,12 +228,12 @@ final class SessionActions {
 
     private func launchResumeScript(directory: String, sessionId: String, extraFlags: String) {
         guard isValidSessionId(sessionId) else { return }
-        let escapedDir = shellEscape(directory)
         // Unique per session — workspace Restore All fires several resumes in
         // quick succession, and a shared path could be overwritten before
         // Terminal executes the earlier script.
         let tmpPath = NSTemporaryDirectory() + "agentpulse-resume-\(sessionId).command"
-        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId)\(extraFlags)\n"
+        let command = terminalCommand(directory: directory, then: "claude --resume \(sessionId)\(extraFlags)")
+        let script = "#!/bin/bash\n\(command)\n"
         do {
             try script.write(toFile: tmpPath, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmpPath)
@@ -244,8 +242,8 @@ final class SessionActions {
     }
 
     func copyResumeCommand(directory: String, sessionId: String) {
-        let escapedDir = shellEscape(directory)
-        let command = "cd \"\(escapedDir)\" && claude --resume \(sessionId)"
+        guard isValidSessionId(sessionId) else { return }
+        let command = terminalCommand(directory: directory, then: "claude --resume \(sessionId)")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
     }

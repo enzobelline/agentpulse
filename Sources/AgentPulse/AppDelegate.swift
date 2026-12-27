@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sessionStore: SessionStore!
     private var statusBar: StatusBarController!
+    private var sessionActions: SessionActions!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single-instance guard: if another AgentPulse is already running, quit silently
@@ -22,11 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        NotificationManager.shared.setup()
-
         sessionStore = SessionStore()
         statusBar = StatusBarController(store: sessionStore)
         sessionStore.delegate = statusBar
+        sessionActions = SessionActions(store: sessionStore)
+        NotificationManager.shared.setup { [weak self] key, session in
+            self?.sessionActions.openFromNotification(key: key, notified: session)
+        }
 
         sessionStore.loadStatus()
         statusBar.checkFirstRun()

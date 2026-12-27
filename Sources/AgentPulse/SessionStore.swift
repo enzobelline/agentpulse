@@ -358,8 +358,8 @@ final class SessionStore {
                 NotificationManager.shared.postNotification(
                     title: "Claude Waiting: \(projectName)",
                     body: session.summary ?? "Needs your permission",
-                    directory: session.directory,
-                    tty: session.tty,
+                    key: key,
+                    session: session,
                     soundEnabled: wantsSound,
                     soundName: sound
                 )
@@ -372,8 +372,8 @@ final class SessionStore {
                 NotificationManager.shared.postNotification(
                     title: "Claude Done: \(projectName)",
                     body: session.summary ?? "Finished",
-                    directory: session.directory,
-                    tty: session.tty,
+                    key: key,
+                    session: session,
                     soundEnabled: wantsSound,
                     soundName: sound
                 )
