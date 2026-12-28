@@ -50,6 +50,13 @@ public func planWorkspaceRestore(
     return plan
 }
 
+/// Why a saved session has no window position, or nil if it has one.
+/// `positionsRecorded` is false when Terminal was never asked.
+public func missingPositionNote(hasPosition: Bool, positionsRecorded: Bool) -> String? {
+    if hasPosition { return nil }
+    return positionsRecorded ? "not in Terminal" : "position not saved"
+}
+
 /// Sessions resumed moments ago. Claude lists a session only once it has
 /// started, so until then a second Restore All would open it again.
 public struct RecentlyOpened {

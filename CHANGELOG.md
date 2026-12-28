@@ -87,6 +87,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   and redoes the move when clicked again.
 - Saving a workspace remembers where its Terminal windows are, and Restore All
   puts them back. Workspaces saved earlier have no positions; save them again.
+  Sessions in other apps are marked "not in Terminal", and reopen in Terminal
+  if they have ended.
 - Focus Session ranks one session above all others in the list and when tiling.
 - Snapping and tiling need the Accessibility permission (named differently in
   macOS 27) and Automation access to Terminal.

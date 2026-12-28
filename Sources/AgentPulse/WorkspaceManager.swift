@@ -19,6 +19,10 @@ struct WorkspaceSnapshot: Codable, Identifiable {
     var name: String
     var createdAt: TimeInterval
     var sessions: [WorkspaceSession]
+    /// True once Terminal was asked for window positions, so a session
+    /// without one isn't in Terminal. Nil if it couldn't be asked, and in
+    /// workspaces saved by older versions.
+    var positionsRecorded: Bool?
 }
 
 struct WorkspaceFile: Codable {
@@ -80,13 +84,13 @@ final class WorkspaceManager {
         let ttys = sessions.compactMapValues { $0.tty?.trimmingCharacters(in: .whitespaces) }
         WindowControl.queryWindows(ttys: Array(ttys.values)) { [self] result in
             guard case .success(let windows) = result else { return onPositionsUnavailable() }
-            guard !windows.isEmpty else { return }
             var workspaces = loadAll()
             guard let index = workspaces.firstIndex(where: { $0.id == snapshot.id }) else { return }
             for i in workspaces[index].sessions.indices {
                 guard let tty = ttys[workspaces[index].sessions[i].sessionId] else { continue }
                 workspaces[index].sessions[i].windowFrame = windows.first { $0.tty == tty }?.frame
             }
+            workspaces[index].positionsRecorded = true
             persist(workspaces)
         }
     }

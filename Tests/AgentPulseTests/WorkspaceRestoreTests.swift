@@ -61,6 +61,14 @@ struct WorkspaceRestoreTests {
         #expect(plan.placements == [WindowPlacement(windowId: 7, frame: left)])
     }
 
+    @Test("A missing position says whether the session was outside Terminal")
+    func positionNote() {
+        #expect(missingPositionNote(hasPosition: true, positionsRecorded: true) == nil)
+        #expect(missingPositionNote(hasPosition: true, positionsRecorded: false) == nil)
+        #expect(missingPositionNote(hasPosition: false, positionsRecorded: true) == "not in Terminal")
+        #expect(missingPositionNote(hasPosition: false, positionsRecorded: false) == "position not saved")
+    }
+
     @Test("Tabs sharing a window move it once")
     func sharedWindow() {
         let plan = planWorkspaceRestore(
