@@ -181,7 +181,9 @@ struct PopoverContentView: View {
                             .transition(.opacity)
                     } else {
                         FooterButton(title: "Save", color: .blue) {
-                            WorkspaceManager.shared.save(sessions: sessions)
+                            WorkspaceManager.shared.save(sessions: sessions) {
+                                showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: "Saved without window positions")
+                            }
                             withAnimation { showSavedConfirmation = true }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 withAnimation { showSavedConfirmation = false }
@@ -209,8 +211,8 @@ struct PopoverContentView: View {
 
                 // Outside the sessions check: windows stay arranged after
                 // their sessions end, so the way back must stay too.
-                if layoutState.canRestore {
-                    FooterButton(title: "Restore Layout") {
+                if let title = layoutState.restoreTitle {
+                    FooterButton(title: title) {
                         actions.restoreWindowLayout { message in
                             showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
                         }

@@ -9,7 +9,7 @@ import AgentPulseLib
 
 @MainActor
 final class ClaudeStatusPoller {
-    private static let binDirs: [String] = {
+    nonisolated private static let binDirs: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return ["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
     }()
@@ -21,16 +21,13 @@ final class ClaudeStatusPoller {
     /// run is unfinished, and for a minute after a failure.
     func poll(completion: @escaping @MainActor @Sendable ([String: String]) -> Void) {
         guard !inFlight, Date() >= retryAfter else { return }
-        // Apps started by launchd don't get the user's shell PATH.
-        guard let claude = Self.binDirs.map({ "\($0)/claude" })
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let claude = Self.claudePath else {
             retryAfter = Date().addingTimeInterval(60)
             return
         }
         inFlight = true
-        let path = (Self.binDirs + ["/usr/bin", "/bin"]).joined(separator: ":")
         DispatchQueue.global(qos: .utility).async {
-            let states = Self.run(claude, path: path)
+            let states = Self.run(claude).flatMap(parseClaudeAgents)
             DispatchQueue.main.async {
                 self.inFlight = false
                 if let states {
@@ -42,7 +39,24 @@ final class ClaudeStatusPoller {
         }
     }
 
-    nonisolated private static func run(_ claude: String, path: String) -> [String: String]? {
+    /// Every session Claude is running now, with its process id, including
+    /// ones that have left AgentPulse's list. Nil if Claude can't say.
+    static func runningPids() async -> [String: Int]? {
+        guard let claude = claudePath else { return nil }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: run(claude).flatMap(parseClaudeAgentPids))
+            }
+        }
+    }
+
+    private static var claudePath: String? {
+        binDirs.map { "\($0)/claude" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    nonisolated private static func run(_ claude: String) -> Data? {
+        // Apps started by launchd don't get the user's shell PATH.
+        let path = (binDirs + ["/usr/bin", "/bin"]).joined(separator: ":")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: claude)
         process.arguments = ["agents", "--json"]
@@ -57,6 +71,6 @@ final class ClaudeStatusPoller {
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         timeout.cancel()
-        return process.terminationStatus == 0 ? parseClaudeAgents(data) : nil
+        return process.terminationStatus == 0 ? data : nil
     }
 }

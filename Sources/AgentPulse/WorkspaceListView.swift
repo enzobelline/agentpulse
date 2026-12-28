@@ -144,6 +144,10 @@ struct WorkspaceListView: View {
             }
             historyCache = cache
         }
+        // Save adds window positions a moment after the workspace itself.
+        .onChange(of: WorkspaceManager.shared.changeCount) {
+            workspaces = WorkspaceManager.shared.loadAll()
+        }
     }
 
     /// Pull whatever metrics we can for a session — live first, history fallback.
@@ -355,6 +359,13 @@ struct WorkspaceSessionRow: View {
                 }
 
                 Spacer()
+
+                if session.windowFrame == nil {
+                    Text("position not saved")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
 
                 if session.promptTimeline != nil {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")

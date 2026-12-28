@@ -18,8 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   before. Requires `terminal-notifier`. If you closed that tab, a new window
   resumes the session.
 - Notifications whose text starts with `[`, `{` or `-` no longer lose it.
-- If macOS refuses access partway through, Snap, Tile and Restore say so, and
-  Restore no longer forgets where the windows were.
+- If macOS refuses access partway through, Snap, Tile and Undo say so, and
+  Undo no longer forgets where the windows were.
 - Snapping a session whose window can't be found shows an alert instead of
   moving a different Terminal window.
 - Tile Windows fills its four slots with windows it can move. Tabs sharing a
@@ -60,6 +60,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   "Fable 5".
 
 ### Changed
+- Restore All no longer opens a second copy of a session that is still running.
 - The `Ctrl+Option+A` hotkey no longer needs the Accessibility permission, so
   AgentPulse doesn't ask for it at launch. Only snapping and tiling do.
 - Messages and the installers use the permission's name in your macOS version:
@@ -77,8 +78,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   center it, from the session's right-click menu.
 - Tile Windows arranges up to four session windows in a grid, in order of need:
   focused, waiting, done, then running.
-- Restore Layout puts every snapped or tiled window back where it was, and
-  switches back when clicked again.
+- Undo Tile or Undo Snap puts every window AgentPulse moved back where it was,
+  and redoes the move when clicked again.
+- Saving a workspace remembers where its Terminal windows are, and Restore All
+  puts them back. Workspaces saved earlier have no positions; save them again.
 - Focus Session ranks one session above all others in the list and when tiling.
 - Snapping and tiling need the Accessibility permission (named differently in
   macOS 27) and Automation access to Terminal.

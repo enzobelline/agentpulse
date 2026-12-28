@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import AgentPulseLib
 
 // MARK: - Models
@@ -8,6 +9,9 @@ struct WorkspaceSession: Codable {
     var directory: String
     var displayName: String?
     var promptTimeline: [String]?
+    /// Where the session's Terminal window was, in CG coordinates. Nil for
+    /// sessions outside Terminal and workspaces saved by older versions.
+    var windowFrame: CGRect?
 }
 
 struct WorkspaceSnapshot: Codable, Identifiable {
@@ -24,8 +28,12 @@ struct WorkspaceFile: Codable {
 // MARK: - Manager
 
 @MainActor
+@Observable
 final class WorkspaceManager {
     static let shared = WorkspaceManager()
+
+    /// Goes up with every write, so an open list can reload.
+    private(set) var changeCount = 0
 
     private let filePath: String = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -43,7 +51,13 @@ final class WorkspaceManager {
         return file.workspaces.sorted { $0.createdAt > $1.createdAt }
     }
 
-    func save(sessions: [String: Session]) {
+    /// Saves at once, then adds window positions when Terminal reports them,
+    /// so a slow or refused answer can't cost the user the workspace.
+    /// `onPositionsUnavailable` is called if Terminal can't be asked.
+    func save(
+        sessions: [String: Session],
+        onPositionsUnavailable: @escaping @MainActor @Sendable () -> Void
+    ) {
         var workspaces = loadAll()
 
         let snapshot = WorkspaceSnapshot(
@@ -62,6 +76,19 @@ final class WorkspaceManager {
 
         workspaces.insert(snapshot, at: 0)
         persist(workspaces)
+
+        let ttys = sessions.compactMapValues { $0.tty?.trimmingCharacters(in: .whitespaces) }
+        WindowControl.queryWindows(ttys: Array(ttys.values)) { [self] result in
+            guard case .success(let windows) = result else { return onPositionsUnavailable() }
+            guard !windows.isEmpty else { return }
+            var workspaces = loadAll()
+            guard let index = workspaces.firstIndex(where: { $0.id == snapshot.id }) else { return }
+            for i in workspaces[index].sessions.indices {
+                guard let tty = ttys[workspaces[index].sessions[i].sessionId] else { continue }
+                workspaces[index].sessions[i].windowFrame = windows.first { $0.tty == tty }?.frame
+            }
+            persist(workspaces)
+        }
     }
 
     func rename(id: String, newName: String) {
@@ -80,13 +107,80 @@ final class WorkspaceManager {
 
     // MARK: - Restore
 
+    private var isRestoring = false
+    private var recentlyOpened = RecentlyOpened()
+
+    /// Resumes the sessions that have ended and puts every window back where
+    /// it was saved. Sessions Claude is still running aren't opened again.
     func restore(_ snapshot: WorkspaceSnapshot, using actions: SessionActions) {
+        // A second click would resume sessions that are only just starting.
+        guard !isRestoring else { return }
+        isRestoring = true
         Task { @MainActor in
-            for session in snapshot.sessions {
-                actions.resumeSession(directory: session.directory, sessionId: session.sessionId)
-                try? await Task.sleep(for: .milliseconds(500))
+            defer { isRestoring = false }
+            let problem = await performRestore(snapshot, using: actions)
+            WindowControl.activateTerminal()
+            if let problem { SessionActions.showError("Workspace Not Fully Restored", problem) }
+        }
+    }
+
+    /// Returns what to tell the user if something couldn't be restored.
+    private func performRestore(_ snapshot: WorkspaceSnapshot, using actions: SessionActions) async -> String? {
+        let running = await runningSessions(actions.store.sessions)
+        let query = await withCheckedContinuation { continuation in
+            let ttys = snapshot.sessions.compactMap { running[$0.sessionId] ?? nil }
+            WindowControl.queryWindows(ttys: ttys) { continuation.resume(returning: $0) }
+        }
+        let windows: [TerminalWindowRecord]
+        switch query {
+        case .success(let records): windows = records
+        case .failure(let failure): return failure.message
+        }
+        // The list may have loaded this before Save added the positions.
+        let snapshot = loadAll().first { $0.id == snapshot.id } ?? snapshot
+        let plan = planWorkspaceRestore(
+            sessions: snapshot.sessions.map { ($0.sessionId, $0.windowFrame) },
+            running: running, windows: windows, justOpened: recentlyOpened.ids())
+
+        // Reopen first: that needs no window permission, so waiting for the
+        // user to grant it can't hold it up.
+        var opened: [WindowPlacement] = []
+        for id in plan.reopen {
+            guard let session = snapshot.sessions.first(where: { $0.sessionId == id }) else { continue }
+            switch await actions.resumeInNewWindow(directory: session.directory, sessionId: id) {
+            case .success(let windowId):
+                recentlyOpened.add(id)
+                if let windowId, let frame = session.windowFrame {
+                    opened.append(WindowPlacement(windowId: windowId, frame: frame))
+                }
+            case .failure(let failure):
+                return failure.message
             }
         }
+
+        guard !plan.placements.isEmpty || !opened.isEmpty else { return nil }
+        guard await WindowControl.requestAccess() else {
+            return "\(AccessFailure.refused.message) to put windows back in place."
+        }
+        let existing = await WindowControl.place(plan.placements, attempts: 1, undoable: true)
+        if let failure = existing.failure { return "\(failure.message). Some windows weren't moved." }
+        let new = await WindowControl.place(opened, attempts: 10, undoable: false)
+        if let failure = new.failure { return "\(failure.message). Some windows weren't moved." }
+        let missed = existing.notFound + new.notFound
+        guard missed > 0 else { return nil }
+        return missed == 1
+            ? "1 window wasn't moved. It may be on another Space."
+            : "\(missed) windows weren't moved. They may be on another Space."
+    }
+
+    /// Sessions that are still running, with their TTY. Claude knows about
+    /// those that have left the list; the list covers a Claude that can't say.
+    private func runningSessions(_ listed: [String: Session]) async -> [String: String?] {
+        var pids = listed.compactMapValues { session in
+            session.pid.flatMap { isProcessAlive($0, lastSeen: session.updatedAt) ? $0 : nil }
+        }
+        pids.merge(await ClaudeStatusPoller.runningPids() ?? [:]) { $1 }
+        return pids.mapValues { terminalOfProcess($0) }
     }
 
     // MARK: - Helpers
@@ -101,6 +195,7 @@ final class WorkspaceManager {
         let file = WorkspaceFile(workspaces: workspaces)
         guard let data = try? JSONEncoder().encode(file) else { return }
         try? data.write(to: URL(fileURLWithPath: filePath), options: .atomic)
+        changeCount += 1
     }
 
     // MARK: - Relative Time
