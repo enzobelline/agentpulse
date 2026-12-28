@@ -108,10 +108,11 @@ public struct LayoutHistory<Window: Equatable> {
     /// one by one and then restoring brings them all back.
     ///
     /// Restoring a workspace starts afresh, and so does the first snap/tile
-    /// after it: undoing one must not also undo the other. Only windows left
+    /// after it: undoing one must not also undo the other. That holds even if
+    /// every window was already in its saved place (no `moves`). Only windows left
     /// partway through a move are kept, as their place exists nowhere else.
     public mutating func record(_ moves: [Move], as arrangement: Arrangement) {
-        guard !moves.isEmpty else { return }
+        guard !moves.isEmpty || arrangement == .workspace else { return }
         let previous = entries.filter {
             let startsAfresh = arrangement == .workspace || $0.arrangement == .workspace
             return $0.interrupted != nil || (!$0.showsOriginal && !startsAfresh)

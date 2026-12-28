@@ -174,12 +174,13 @@ final class WorkspaceManager {
     }
 
     /// Sessions that are still running, with their TTY. Claude knows about
-    /// those that have left the list; the list covers a Claude that can't say.
+    /// those that have left the list. If it can't say, the hook's own copy of
+    /// each open session does.
     private func runningSessions(_ listed: [String: Session]) async -> [String: String?] {
         var pids = listed.compactMapValues { session in
             session.pid.flatMap { isProcessAlive($0, lastSeen: session.updatedAt) ? $0 : nil }
         }
-        pids.merge(await ClaudeStatusPoller.runningPids() ?? [:]) { $1 }
+        pids.merge(await ClaudeStatusPoller.runningPids() ?? SessionHistory.shared.runningPids()) { $1 }
         return pids.mapValues { terminalOfProcess($0) }
     }
 

@@ -357,6 +357,19 @@ struct LayoutHistoryTests {
         #expect(desktop.frames == restored)
     }
 
+    @Test("After a workspace whose windows were already in place, an older tile can't be undone")
+    func workspaceWithoutMoves() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(tiledAB)
+        let tiled = desktop.frames
+        desktop.arrange([:]) // a tile that moved nothing changes nothing
+        #expect(desktop.history.restoreTitle == "Undo Tile")
+        desktop.arrange([:], as: .workspace)
+        #expect(desktop.history.restoreTitle == nil)
+        desktop.restore()
+        #expect(desktop.frames == tiled)
+    }
+
     @Test("Undoing a second workspace returns to the first")
     func undoSecondWorkspace() {
         var desktop = Desktop(userLayout)

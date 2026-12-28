@@ -487,7 +487,7 @@ enum WindowControl {
         var remaining = placements
         var moves: [LayoutHistory<WindowElement>.Move] = []
         var failure: AccessFailure?
-        defer { if undoable { recordAction(moves, as: .workspace) } }
+        defer { if undoable, !moves.isEmpty { recordAction(moves, as: .workspace) } }
 
         for attempt in 1...max(attempts, 1) {
             if attempt > 1 { try? await Task.sleep(for: .milliseconds(300)) }
@@ -520,6 +520,9 @@ enum WindowControl {
             }
             if remaining.isEmpty { break }
         }
+        // Nothing had to move, but undoing an older action would now break up
+        // the restored layout. After a failure that action can still be undone.
+        if undoable, moves.isEmpty, failure == nil { recordAction([], as: .workspace) }
         return (remaining.count, failure)
     }
 
