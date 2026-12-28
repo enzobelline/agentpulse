@@ -15,7 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - Clicking a notification opens the session's Terminal tab. It did nothing
-  before. Requires `terminal-notifier`.
+  before. Requires `terminal-notifier`. If you closed that tab, a new window
+  resumes the session.
 - Notifications whose text starts with `[`, `{` or `-` no longer lose it.
 - If macOS refuses access partway through, Snap, Tile and Restore say so, and
   Restore no longer forgets where the windows were.

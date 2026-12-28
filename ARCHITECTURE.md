@@ -324,7 +324,7 @@ The group header shows the parent repo's basename. Worktree sessions display bot
 
 ### Clicking a banner
 
-terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
+terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
 
 ### Untrusted text
 

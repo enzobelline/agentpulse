@@ -104,6 +104,23 @@ struct ShellCommandsTests {
         #expect(attachRequest(in: ["app", "-NSDocumentRevisionsDebugMode", "YES"]) == nil)
     }
 
+    @Test("A closed tab's session is resumed only once Claude has exited")
+    func reopen() {
+        func command(pid: Int?, directory: String? = "/tmp/my app", key: String = "ab-12") -> String {
+            reopenCommand(
+                session: Session(directory: directory, name: "x", status: "done", updatedAt: Date().timeIntervalSince1970, pid: pid),
+                sessionKey: key)
+        }
+        let gone = 99_999_999 // above macOS's highest process ID
+        #expect(command(pid: gone) == "cd '/tmp/my app' && claude --resume ab-12")
+        #expect(command(pid: Int(ProcessInfo.processInfo.processIdentifier)) == "cd '/tmp/my app'")
+        #expect(command(pid: nil) == "cd '/tmp/my app'")
+        #expect(command(pid: gone, key: "ab; echo HACKED") == "cd '/tmp/my app'")
+        #expect(command(pid: gone, directory: nil) == "cd 'ab-12'")
+        #expect(reopenCommand(session: nil, sessionKey: "ab-12") == "cd 'ab-12'")
+        #expect(!isValidSessionId(""))
+    }
+
     @Test("terminal-notifier values start with the backslash it strips")
     func notifierArguments() {
         #expect(terminalNotifierArguments(title: "T", body: "[draft]", group: "/p", soundName: "Purr", clickCommand: "go")

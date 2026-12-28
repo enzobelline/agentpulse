@@ -52,6 +52,23 @@ public func terminalCommand(directory: String, then command: String? = nil) -> S
     return "\(cd) && \(command)"
 }
 
+public func isValidSessionId(_ id: String) -> Bool {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+    return !id.isEmpty && id.unicodeScalars.allSatisfy { allowed.contains($0) }
+}
+
+/// What to run in a new window when a session's Terminal tab is gone: pick
+/// the session up again if Claude has exited, otherwise only go to its
+/// folder. Resuming one that still runs elsewhere would make a second copy.
+public func reopenCommand(session: Session?, sessionKey: String) -> String {
+    let directory = session?.directory ?? sessionKey
+    guard let session, session.directory != nil, isValidSessionId(sessionKey),
+          let pid = session.pid, !isProcessAlive(pid, lastSeen: session.updatedAt) else {
+        return terminalCommand(directory: directory)
+    }
+    return terminalCommand(directory: directory, then: "claude --resume \(sessionKey)")
+}
+
 // MARK: - osascript
 
 /// Arguments for /usr/bin/osascript. `values` reach the script's

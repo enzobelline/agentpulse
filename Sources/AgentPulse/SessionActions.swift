@@ -30,7 +30,8 @@ final class SessionActions {
     }
 
     /// Selects and raises the session's Terminal tab if it still exists,
-    /// otherwise opens a new Terminal window at the session's directory.
+    /// otherwise opens a new Terminal window that resumes the session, or just
+    /// goes to its directory if Claude is still running somewhere else.
     /// `handle` receives the resulting window's CGWindowID on the main
     /// thread (nil when it couldn't be determined), or the failure when no
     /// window could be raised or opened.
@@ -47,18 +48,17 @@ final class SessionActions {
         then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
         // Try TTY attach for any status — the AppleScript's "not found" path
-        // gracefully falls back to openTerminalAt if the window actually is gone.
+        // gracefully falls back to openTerminal if the window actually is gone.
         switch resolveAttachAction(session: session, sessionKey: key) {
         case .openTerminal(let dir):
-            openTerminalAt(dir, then: handle)
+            openTerminal(running: terminalCommand(directory: dir), then: handle)
         case .activateWindow(let tty):
-            let fallbackDir = session?.directory ?? key
             runAttachScript(tty: tty) { [weak self] result in
                 switch result {
                 case .found(let windowId):
                     handle(.success(windowId))
                 case .notFound:
-                    self?.openTerminalAt(fallbackDir, then: handle)
+                    self?.openTerminal(running: reopenCommand(session: session, sessionKey: key), then: handle)
                 }
             }
         }
@@ -101,11 +101,11 @@ final class SessionActions {
         }
     }
 
-    private func openTerminalAt(
-        _ path: String,
+    private func openTerminal(
+        running command: String,
         then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
-        Osascript.run(openTerminalScript, values: [terminalCommand(directory: path)]) { result in
+        Osascript.run(openTerminalScript, values: [command]) { result in
             handle(result.map { CGWindowID($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
         }
     }
@@ -236,11 +236,6 @@ final class SessionActions {
 
     // MARK: - Resume (History)
 
-    private func isValidSessionId(_ id: String) -> Bool {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return id.unicodeScalars.allSatisfy { allowed.contains($0) }
-    }
-
     func resumeSession(directory: String, sessionId: String) {
         launchResumeScript(directory: directory, sessionId: sessionId, extraFlags: "")
     }
@@ -275,7 +270,7 @@ final class SessionActions {
     // MARK: - Open New Session
 
     func openNewSession(directory: String) {
-        openTerminalAt(directory)
+        openTerminal(running: terminalCommand(directory: directory))
     }
 
     // MARK: - Worktree
