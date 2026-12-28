@@ -61,6 +61,38 @@ struct WorkspaceRestoreTests {
         #expect(plan.placements == [WindowPlacement(windowId: 7, frame: left)])
     }
 
+    @Test("A session that ran in another app is left alone; one that isn't certain is resumed")
+    func ranWithoutTerminal() {
+        let plan = planWorkspaceRestore(
+            sessions: [("t3", nil), ("unknown", nil), ("ended", left), ("t3", nil)],
+            running: [:], windows: [], withoutTerminal: ["t3"])
+        #expect(plan.reopen == ["unknown", "ended"])
+        #expect(plan.leftAlone == ["t3"])
+        #expect(!plan.onlyLeavesAlone)
+    }
+
+    @Test("Says so only when leaving sessions alone is all there was to do")
+    func onlyLeavesAlone() {
+        func plan(running: [String: String?]) -> WorkspaceRestorePlan {
+            planWorkspaceRestore(
+                sessions: [("t3", nil), ("open", left)], running: running,
+                windows: [window("/dev/ttys001", 7)], withoutTerminal: ["t3"])
+        }
+        #expect(!plan(running: ["open": "/dev/ttys001"]).onlyLeavesAlone)
+        #expect(!plan(running: ["t3": nil]).onlyLeavesAlone)
+        #expect(!WorkspaceRestorePlan().onlyLeavesAlone)
+        #expect(planWorkspaceRestore(
+            sessions: [("t3", nil)], running: [:], windows: [], withoutTerminal: ["t3"]).onlyLeavesAlone)
+    }
+
+    @Test("A window that couldn't be reached matters only if it's out of place")
+    func inPlace() {
+        let there = TerminalWindowRecord(tty: "/dev/ttys001", windowId: 7, frame: left.offsetBy(dx: 1, dy: 0))
+        let moved = TerminalWindowRecord(tty: "/dev/ttys002", windowId: 8, frame: left)
+        let placements = [7, 8, 9].map { WindowPlacement(windowId: $0, frame: $0 == 8 ? right : left) }
+        #expect(outOfPlace(placements, windows: [there, moved]).map(\.windowId) == [8, 9])
+    }
+
     @Test("A missing position says whether the session was outside Terminal")
     func positionNote() {
         #expect(missingPositionNote(hasPosition: true, positionsRecorded: true) == nil)

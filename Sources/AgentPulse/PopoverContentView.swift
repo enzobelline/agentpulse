@@ -11,6 +11,8 @@ enum PopoverTab: String, CaseIterable {
 struct PopoverContentView: View {
     var store: SessionStore
     var dismiss: (() -> Void)?
+    /// Keeps the popover up for a moment, so a message in it can be read.
+    var holdOpen: (() -> Void)?
     var actions: SessionActions
     @State private var selectedTab: PopoverTab = .active
     @State private var spinnerIdx = 0
@@ -264,6 +266,7 @@ struct PopoverContentView: View {
             if droppedByCap > 0 { parts.append("\(droppedByCap) beyond cap") }
             text = parts.joined(separator: " · ")
         }
+        holdOpen?()
         tileSummaryGeneration += 1
         let generation = tileSummaryGeneration
         withAnimation { tileSummary = text }

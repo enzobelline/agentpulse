@@ -67,7 +67,7 @@ Sessions needing attention (waiting/done) float to the top.
 - **Tile Windows** — arrange up to four session windows in a grid, in order of need: focused, waiting, done, then running
 - **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
 - **Undo Tile / Undo Snap** — put every window AgentPulse moved back where it was; click again to redo. After Restore All it reads "Undo Restore" and undoes only that
-- **Workspaces** — Save remembers your open sessions and where their Terminal windows are; Restore All in the Workspaces tab resumes the ones that ended and puts every window back
+- **Workspaces** — Save remembers your open sessions and where their Terminal windows are; Restore All in the Workspaces tab resumes the ones that ended and puts every window back. T3 threads aren't reopened; continue them in T3
 - **Session History** — last 50 closed sessions with searchable history and one-click resume
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary

@@ -126,9 +126,10 @@ public func planTileWindows(records: [TerminalWindowRecord], orderedTtys: [Strin
 }
 
 /// Splits `visible` into a near-square grid of `count` cells, filled
-/// left-to-right, top-to-bottom (CG coordinates, top-left origin).
+/// left-to-right, top-to-bottom (CG coordinates, top-left origin). Empty for a
+/// single window: tiling it would only maximize it.
 public func gridCells(count: Int, in visible: CGRect) -> [CGRect] {
-    guard count > 0 else { return [] }
+    guard count > 1 else { return [] }
     let cols = Int(ceil(sqrt(Double(count))))
     let rows = Int(ceil(Double(count) / Double(cols)))
     let cellWidth = visible.width / CGFloat(cols)

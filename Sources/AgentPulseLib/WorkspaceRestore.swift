@@ -23,6 +23,13 @@ public struct WorkspaceRestorePlan: Equatable, Sendable {
     public var reopen: [String] = []
     /// Windows of sessions that are still open, one entry per window.
     public var placements: [WindowPlacement] = []
+    /// Ended sessions that weren't running in a terminal, so aren't resumed.
+    public var leftAlone: [String] = []
+
+    /// True if there was nothing to do except leave sessions alone.
+    public var onlyLeavesAlone: Bool {
+        reopen.isEmpty && placements.isEmpty && !leftAlone.isEmpty
+    }
 }
 
 /// Sorts a workspace's sessions into those to resume and those whose window
@@ -30,16 +37,25 @@ public struct WorkspaceRestorePlan: Equatable, Sendable {
 /// its TTY if it has one; resuming one of those would make a second copy.
 /// `windows` are the Terminal windows showing those TTYs. Sessions in
 /// `justOpened` count as running, though Claude may not list them yet.
+///
+/// Sessions in `withoutTerminal` ran inside another app when saved, such as
+/// T3, which stops Claude while a thread is idle. The thread still continues
+/// there, so resuming it in Terminal would make a second copy.
 public func planWorkspaceRestore(
     sessions: [(id: String, frame: CGRect?)],
     running: [String: String?],
     windows: [TerminalWindowRecord],
-    justOpened: Set<String> = []
+    justOpened: Set<String> = [],
+    withoutTerminal: Set<String> = []
 ) -> WorkspaceRestorePlan {
     var plan = WorkspaceRestorePlan()
     for (id, frame) in sessions {
         guard let tty = running[id] else {
-            if isValidSessionId(id), !justOpened.contains(id), !plan.reopen.contains(id) { plan.reopen.append(id) }
+            if withoutTerminal.contains(id) {
+                if !plan.leftAlone.contains(id) { plan.leftAlone.append(id) }
+            } else if isValidSessionId(id), !justOpened.contains(id), !plan.reopen.contains(id) {
+                plan.reopen.append(id)
+            }
             continue
         }
         guard let tty, let frame,
@@ -48,6 +64,15 @@ public func planWorkspaceRestore(
         plan.placements.append(WindowPlacement(windowId: windowId, frame: frame))
     }
     return plan
+}
+
+/// Those of `placements` whose window isn't already in place, going by where
+/// Terminal says it is. Accessibility can't see windows on other Spaces, but
+/// one that needn't move is no problem.
+public func outOfPlace(_ placements: [WindowPlacement], windows: [TerminalWindowRecord]) -> [WindowPlacement] {
+    placements.filter { placement in
+        !windows.contains { $0.windowId == placement.windowId && framesMatch($0.frame, placement.frame) }
+    }
 }
 
 /// Why a saved session has no window position, or nil if it has one.

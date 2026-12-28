@@ -478,11 +478,11 @@ enum WindowControl {
     /// times, because a new window can take a moment to appear. `undoable` is
     /// false for windows that had no place of the user's own before.
     ///
-    /// Returns how many windows weren't found (usually on another Space), and
+    /// Returns the windows that weren't found (usually on another Space), and
     /// why if macOS or Terminal stopped the action.
     static func place(
         _ placements: [WindowPlacement], attempts: Int, undoable: Bool
-    ) async -> (notFound: Int, failure: AccessFailure?) {
+    ) async -> (notFound: [WindowPlacement], failure: AccessFailure?) {
         let screens = NSScreen.screens.map { flipped($0.visibleFrame) }
         var remaining = placements
         var moves: [LayoutHistory<WindowElement>.Move] = []
@@ -493,7 +493,7 @@ enum WindowControl {
             if attempt > 1 { try? await Task.sleep(for: .milliseconds(300)) }
             switch terminalWindowElements() {
             case .failure(.refused):
-                return (remaining.count, .refused)
+                return (remaining, .refused)
             case .failure(let reason):
                 failure = reason // Terminal may still be starting
                 continue
@@ -506,7 +506,7 @@ enum WindowControl {
                     switch window.readFrame() {
                     case .success(let frame?): current = frame
                     case .success(nil): continue
-                    case .failure(let reason): return (remaining.count, reason)
+                    case .failure(let reason): return (remaining, reason)
                     }
                     let target = reachableFrame(remaining.remove(at: index).frame, on: screens)
                     if framesMatch(current, target) {
@@ -515,7 +515,7 @@ enum WindowControl {
                     }
                     let result = move(window, from: current, to: target)
                     moves.append(result.move)
-                    if let reason = result.failure { return (remaining.count, reason) }
+                    if let reason = result.failure { return (remaining, reason) }
                 }
             }
             if remaining.isEmpty { break }
@@ -523,7 +523,7 @@ enum WindowControl {
         // Nothing had to move, but undoing an older action would now break up
         // the restored layout. After a failure that action can still be undone.
         if undoable, moves.isEmpty, failure == nil { recordAction([], as: .workspace) }
-        return (remaining.count, failure)
+        return (remaining, failure)
     }
 
     static func activateTerminal() {
@@ -613,6 +613,9 @@ enum WindowControl {
         }
 
         let cells = gridCells(count: targets.count, in: visible)
+        guard !cells.isEmpty else {
+            return completion(0, selection.skipped, 0, "Only 1 window on this Space")
+        }
         var moves: [LayoutHistory<WindowElement>.Move] = []
         var failure: AccessFailure?
         for (target, cell) in zip(targets, cells) where failure == nil {

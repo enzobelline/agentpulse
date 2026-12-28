@@ -12,6 +12,9 @@ struct WorkspaceSession: Codable {
     /// Where the session's Terminal window was, in CG coordinates. Nil for
     /// sessions outside Terminal and workspaces saved by older versions.
     var windowFrame: CGRect?
+    /// True if the session was running without a terminal, inside an app such
+    /// as T3. Nil if that isn't certain, and in older workspaces.
+    var ranWithoutTerminal: Bool?
 }
 
 struct WorkspaceSnapshot: Codable, Identifiable {
@@ -73,7 +76,8 @@ final class WorkspaceManager {
                     sessionId: key,
                     directory: session.directory ?? session.name,
                     displayName: session.displayName,
-                    promptTimeline: session.promptTimeline
+                    promptTimeline: session.promptTimeline,
+                    ranWithoutTerminal: Self.runsWithoutTerminal(session) ? true : nil
                 )
             }
         )
@@ -144,7 +148,11 @@ final class WorkspaceManager {
         let snapshot = loadAll().first { $0.id == snapshot.id } ?? snapshot
         let plan = planWorkspaceRestore(
             sessions: snapshot.sessions.map { ($0.sessionId, $0.windowFrame) },
-            running: running, windows: windows, justOpened: recentlyOpened.ids())
+            running: running, windows: windows, justOpened: recentlyOpened.ids(),
+            withoutTerminal: Set(snapshot.sessions.filter { $0.ranWithoutTerminal == true }.map(\.sessionId)))
+        if plan.onlyLeavesAlone {
+            return "Its sessions ran in another app, not in Terminal. Continue them there."
+        }
 
         // Reopen first: that needs no window permission, so waiting for the
         // user to grant it can't hold it up.
@@ -170,11 +178,19 @@ final class WorkspaceManager {
         if let failure = existing.failure { return "\(failure.message). Some windows weren't moved." }
         let new = await WindowControl.place(opened, attempts: 10, undoable: false)
         if let failure = new.failure { return "\(failure.message). Some windows weren't moved." }
-        let missed = existing.notFound + new.notFound
+        let missed = outOfPlace(existing.notFound, windows: windows).count + new.notFound.count
         guard missed > 0 else { return nil }
         return missed == 1
             ? "1 window wasn't moved. It may be on another Space."
             : "\(missed) windows weren't moved. They may be on another Space."
+    }
+
+    /// Both the hook and the process itself must say so: a wrong answer would
+    /// stop Restore All from reopening the session.
+    private static func runsWithoutTerminal(_ session: Session) -> Bool {
+        guard session.tty == nil, let pid = session.pid,
+              isProcessAlive(pid, lastSeen: session.updatedAt) else { return false }
+        return terminalOfProcess(pid) == nil
     }
 
     /// Sessions that are still running, with their TTY. Claude knows about
