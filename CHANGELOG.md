@@ -20,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Notifications whose text starts with `[`, `{` or `-` no longer lose it.
 - If macOS refuses access partway through, Snap, Tile and Restore say so, and
   Restore no longer forgets where the windows were.
+- Snap shows an alert when AgentPulse isn't allowed to control windows. It did
+  nothing before.
 - Snapping a session whose window can't be found shows an alert instead of
   moving a different Terminal window.
 - Tile Windows fills its four slots with windows it can move. Tabs sharing a
@@ -33,13 +35,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Sessions that were compacted and then closed never reached history.
 - Sessions that left the list before Claude exited could be missing from
   history if the exit hook was interrupted or ran more than a day later.
+- A session that you dismissed, or that auto-clear removed, keeps its name and
+  summary if it carries on, and still reaches history when it closes.
 - Renaming or un-naming a session is no longer undone when it closes.
 - Clear History also deletes backup copies of the history, and the history file
   stays readable only by you.
 - Starting the app no longer repeats alerts for sessions that had already
   finished, or alerts when notifications are off.
 - A background subagent's permission prompt stays visible after the main turn
-  ends. Run `./install.sh` again to add the new `SubagentStop` hook.
+  ends. Run `./install.sh` (or the app bundle's `configure.sh`) again to add
+  the new `SubagentStop` hook.
 - "Waiting" now ends as soon as you answer a permission prompt, instead of when
   the approved tool finishes. Dismissing a prompt with Esc no longer leaves the
   session stuck on "waiting".

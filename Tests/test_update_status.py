@@ -196,6 +196,28 @@ class HistoryTests(HookTestCase):
         self.fire("SessionEnd")
         self.assertEqual(self.history()[0]["summary"], "Refactor the parser module")
 
+    def test_session_dismissed_mid_turn_keeps_its_details(self):
+        self.prompt()
+        self.edit_session(display_name="My name")
+        self.fire("Stop")
+        summary = self.session()["summary"]
+        self.edit_session()
+        self.fire("PreToolUse", "Bash", "make", "t1")
+        self.assertEqual(self.session()["display_name"], "My name")
+        self.fire("Stop")
+        self.fire("SessionEnd")
+        entry = self.history()[0]
+        self.assertEqual((entry["summary"], entry["display_name"]), (summary, "My name"))
+
+    def test_compacting_after_auto_clear_keeps_the_summary(self):
+        self.prompt()
+        summary = self.session()["summary"]
+        self.fire("Stop")
+        self.edit_session()
+        self.fire("SessionStart", source="compact")
+        self.fire("SessionEnd")
+        self.assertEqual([e["summary"] for e in self.history()], [summary])
+
     def test_failed_save_keeps_the_session_for_a_retry(self):
         self.prompt()
         with patch.object(us, "save_history", side_effect=OSError("disk full")), \

@@ -158,6 +158,18 @@ def pop_shadow(session_key):
         _save_shadow(shadow)
 
 
+# What a session gets back if it left the list and then carried on. Not its
+# symbol, which another session may have by now.
+RESTORED_KEYS = ("directory", "name", "started_at", "display_name", "summary",
+                 "last_message", "keywords", "prompt_timeline")
+
+
+def session_from_shadow(session_key):
+    """Rebuild a session that left the list from its shadow entry, if any."""
+    entry = _load_shadow().get(session_key, {})
+    return {k: entry[k] for k in RESTORED_KEYS if entry.get(k) is not None}
+
+
 FINAL_KEYS = ("final_cost", "final_context_pct", "model", "turn_count")
 
 
@@ -895,7 +907,9 @@ def update_status(status, summary=None, stdin_data=None):
                 session["status"] = status
                 session["updated_at"] = now
         else:
-            session = sessions.get(session_key, {})
+            session = sessions.get(session_key)
+            if session is None:
+                session = session_from_shadow(session_key)
             # Don't let agent worktree paths overwrite the real directory
             # (Claude Code Agent tool shares session ID with parent)
             if "directory" not in session or "/.claude/worktrees/agent-" not in cwd:

@@ -118,7 +118,7 @@ final class SessionActions {
     /// and the snap runs once granted (bounded — see withAccessibility).
     /// If the window can't be reached, nothing moves and the user is told why.
     func snapTerminal(key: String, position: SnapPosition) {
-        WindowControl.withAccessibility { [weak self] in
+        WindowControl.withAccessibility({ [weak self] in
             self?.attachToSession(key: key) { result in
                 switch result {
                 case .success(let windowId):
@@ -132,7 +132,9 @@ final class SessionActions {
                         : "Terminal didn't respond.")
                 }
             }
-        }
+        }, onUnavailable: {
+            Self.showSnapError("\(AccessFailure.refused.message).")
+        })
     }
 
     /// The popover closes before a snap runs, so its footer can't show this.
