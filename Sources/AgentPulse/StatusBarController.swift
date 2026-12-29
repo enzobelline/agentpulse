@@ -55,23 +55,38 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         }
     }
 
-    /// Ends when the popover closes, or after two seconds.
     private var popoverHold: Task<Void, Never>?
+    private var popoverClickMonitor: Any?
 
-    /// Keeps the popover up long enough to read a message in it. It would
-    /// otherwise close at once, because Tile and Undo bring Terminal forward.
+    /// Shows a message in the popover for two seconds, then closes it. Without
+    /// this, Tile and Undo close it at once when they bring Terminal forward,
+    /// and leave it open when they don't. A click inside keeps it open.
     private func holdPopoverOpen() {
         guard popover.isShown else { return }
+        endPopoverHold()
         popover.behavior = .applicationDefined
-        popoverHold?.cancel()
+        popoverClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, event.window === self.popover.contentViewController?.view.window else { return }
+                self.endPopoverHold()
+                // Needed for .transient to notice clicks outside.
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            return event
+        }
         popoverHold = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
-            popover.behavior = .transient
-            // Still in use if AgentPulse is in front: nothing took over, or
-            // the user clicked back into it.
-            if !NSApp.isActive { popover.performClose(nil) }
+            guard !Task.isCancelled else { return }
+            self?.popover.close()
         }
+    }
+
+    private func endPopoverHold() {
+        popoverHold?.cancel()
+        popoverHold = nil
+        if let popoverClickMonitor { NSEvent.removeMonitor(popoverClickMonitor) }
+        popoverClickMonitor = nil
+        popover.behavior = .transient
     }
 
     // MARK: - Global Hotkey
@@ -89,8 +104,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         // with stale state after the popover closes. Without this, the user
         // waits up to ~1s for the next animation-timer tick.
         MainActor.assumeIsolated {
-            popoverHold?.cancel()
-            popover.behavior = .transient
+            endPopoverHold()
             updateTitle()
         }
     }

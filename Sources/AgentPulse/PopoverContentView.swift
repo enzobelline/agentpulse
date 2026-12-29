@@ -11,7 +11,7 @@ enum PopoverTab: String, CaseIterable {
 struct PopoverContentView: View {
     var store: SessionStore
     var dismiss: (() -> Void)?
-    /// Keeps the popover up for a moment, so a message in it can be read.
+    /// Keeps the popover up long enough to read a message, then closes it.
     var holdOpen: (() -> Void)?
     var actions: SessionActions
     @State private var selectedTab: PopoverTab = .active
@@ -205,6 +205,7 @@ struct PopoverContentView: View {
                         FooterButton(title: "Tile Windows") {
                             actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
                                 showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
+                                holdOpen?()
                             }
                         }
                     }
@@ -217,6 +218,7 @@ struct PopoverContentView: View {
                     FooterButton(title: title) {
                         actions.restoreWindowLayout { message in
                             showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
+                            holdOpen?()
                         }
                     }
                 }
@@ -266,7 +268,6 @@ struct PopoverContentView: View {
             if droppedByCap > 0 { parts.append("\(droppedByCap) beyond cap") }
             text = parts.joined(separator: " · ")
         }
-        holdOpen?()
         tileSummaryGeneration += 1
         let generation = tileSummaryGeneration
         withAnimation { tileSummary = text }
