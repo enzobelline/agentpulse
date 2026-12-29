@@ -401,6 +401,37 @@ class T3ThreadTests(HookTestCase):
         self.assertIsNone(self.fire_from("/bin/zsh"))
         self.assertIsNone(self.shadow()["t3_thread"])
 
+    def test_mark_survives_leaving_the_list(self):
+        for parent in ("/sbin/launchd", ""):  # T3 has quit; ps failed
+            self.fire_from(self.T3)
+            self.edit_session()
+            self.assertEqual(self.fire_from(parent, "Stop"), "mcp:launch:1")
+            self.assertEqual(self.shadow()["t3_thread"], "mcp:launch:1")
+
+    def test_mark_found_during_a_tool_reaches_history(self):
+        self.fire_from("")
+        self.fire_from(self.T3, "PreToolUse", tool="Bash", cmd="ls", id="t1")
+        self.fire_from(self.T3, "SessionEnd")
+        with open(us.HISTORY_FILE) as f:
+            self.assertEqual(json.load(f)[0]["t3_thread"], "mcp:launch:1")
+
+    def test_history_keeps_an_earlier_mark(self):
+        with open(us.HISTORY_FILE, "w") as f:
+            json.dump([{"session_id": "s", "t3_thread": "mcp:launch:1"}], f)
+        self.fire_from("/bin/zsh")
+        self.fire_from("/bin/zsh", "SessionEnd")
+        with open(us.HISTORY_FILE) as f:
+            self.assertEqual([h.get("t3_thread") for h in json.load(f)], ["mcp:launch:1"])
+
+    def test_parent_is_checked_without_the_lock(self):
+        def ps(field, pid):
+            with open(us.STATUS_FILE + ".lock", "w") as f:
+                us.fcntl.flock(f, us.fcntl.LOCK_EX | us.fcntl.LOCK_NB)  # raises if held
+            return "42" if field == "ppid" else self.T3
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": "t"}), patch.object(us, "_ps", ps):
+            self.fire("UserPromptSubmit", prompt="Refactor the parser module")
+        self.assertEqual(self.session()["t3_thread"], "t")
+
     def test_history_remembers_the_thread(self):
         for removed_first in (False, True):
             self.fire_from(self.T3)

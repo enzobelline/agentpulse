@@ -144,7 +144,7 @@ The directory drives:
 
 ### T3 threads
 
-`session["t3_thread"]` marks a session as a T3 thread. `T3CODE_THREAD_ID` and `CLAUDE_CODE_ENTRYPOINT` aren't proof, because a Claude started by a script inside a thread inherits both. So the hook also requires that Claude has no terminal and that its parent process is the T3 app (`t3_thread_id`). If unsure, it is an ordinary session. The parent is checked once per process, since it changes if T3 quits first.
+`session["t3_thread"]` marks a session as a T3 thread. `T3CODE_THREAD_ID` and `CLAUDE_CODE_ENTRYPOINT` aren't proof, because a Claude started by a script inside a thread inherits both. So the hook also requires that Claude has no terminal and that its parent process is the T3 app (`t3_thread_id`). If unsure, it is an ordinary session. Once confirmed, the mark is kept for as long as that process runs, even if the session leaves the list, because the parent changes if T3 quits first. The check runs before the hook takes the shared lock, so a slow `ps` can't hold up the app.
 
 The mark is copied to the shadow file, history and saved workspaces, because T3 stops Claude while a thread is idle. A marked session is never resumed in Terminal: that would make a second copy. Clicking it opens `t3code://threads/<environment>/<thread>` (`t3ThreadLink`), with the environment ID read from `~/.t3/userdata/environment-id`. If that fails, an alert says so.
 
@@ -334,7 +334,7 @@ The group header shows the parent repo's basename. Worktree sessions display bot
 
 ### Clicking a banner
 
-terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
+terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts, after which only T3 threads found in history still open. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
 
 ### Untrusted text
 

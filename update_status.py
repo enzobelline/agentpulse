@@ -842,16 +842,28 @@ def _started_by_t3(pid):
     return parent.isdigit() and bool(T3_EXECUTABLE.search(_ps("comm", parent)))
 
 
-def t3_thread_id(session, pid, tty_path):
+def _last_seen_session(session_key):
+    """The session as of its previous event, even if it has left the list."""
+    try:
+        with open(STATUS_FILE, "r") as f:
+            session = json.load(f)["sessions"].get(session_key)
+    except (OSError, ValueError, KeyError):
+        session = None
+    return session or _load_shadow().get(session_key, {})
+
+
+def t3_thread_id(session_key, pid, tty_path):
     """The T3 thread this Claude process belongs to, or None if unsure.
 
     The variable alone proves nothing: a Claude started by a script inside a
-    T3 thread inherits it. `session` still holds the previous event's values.
+    T3 thread inherits it. Call without the lock: ps could be slow, and the app
+    waits for that lock.
     """
     thread = os.environ.get("T3CODE_THREAD_ID", "").strip()
     if not thread or tty_path:
         return None
     # Checked before. If T3 has quit since, its processes have a new parent.
+    session = _last_seen_session(session_key)
     if session.get("t3_thread") == thread and session.get("pid") == pid:
         return thread
     return thread if _started_by_t3(pid) else None
@@ -877,6 +889,7 @@ def update_status(status, summary=None, stdin_data=None):
     if tty_env and tty_env not in ("??", "?", "not a tty", ""):
         tty_path = f"/dev/{tty_env}"
 
+    t3_thread = t3_thread_id(session_key, pid, tty_path) if status != "closed" else None
     history_failed = False
 
     with shared_lock():
@@ -958,7 +971,7 @@ def update_status(status, summary=None, stdin_data=None):
             # Unrelated tool events don't reset how long a session has waited
             if not still_waiting or "updated_at" not in session:
                 session["updated_at"] = now
-            t3_thread = t3_thread_id(session, pid, tty_path)
+            t3_mark_changed = t3_thread != session.get("t3_thread")
             if t3_thread:
                 session["t3_thread"] = t3_thread
             else:
@@ -1024,7 +1037,7 @@ def update_status(status, summary=None, stdin_data=None):
 
             # Update shadow file for history recording (skip high-frequency tool events — no history data)
             hook_event = stdin_data.get("hook_event_name", "")
-            if hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
+            if t3_mark_changed or hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
                 shadow_fields = {
                     "directory": session.get("directory", cwd),
                     "name": session.get("name", name),

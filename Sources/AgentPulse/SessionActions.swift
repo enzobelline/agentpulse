@@ -30,7 +30,14 @@ final class SessionActions {
     /// Opens the session whose banner was clicked. `notified` is the session
     /// as it was when the banner appeared, used once it has left the list.
     func openFromNotification(key: String, notified: Session?) {
-        guard let session = store.sessions[key] ?? notified else { return }
+        guard let session = store.sessions[key] ?? notified else {
+            // The app has restarted since. T3 may have ended an idle thread's
+            // Claude by now, but the thread itself is still there.
+            if let thread = SessionHistory.shared.load().first(where: { $0.sessionId == key })?.t3Thread {
+                openT3Thread(thread)
+            }
+            return
+        }
         attach(to: session, key: key)
     }
 
