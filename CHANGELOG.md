@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   notifications used when `terminal-notifier` isn't installed.
 
 ### Fixed
+- Clicking a T3 thread, or its notification, opens that thread in T3. It used
+  to open an unrelated Terminal window. T3 threads show "Open in T3" instead of
+  the Terminal and snap actions, and in History and Workspaces instead of the
+  resume actions. Threads saved there before this update keep the old actions.
 - Clicking a notification opens the session's Terminal tab. It did nothing
   before. Requires `terminal-notifier`. If you closed that tab, a new window
   resumes the session.

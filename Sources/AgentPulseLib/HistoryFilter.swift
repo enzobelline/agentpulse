@@ -36,6 +36,7 @@ public func applyHistoryEntry(
         entry.finalCost = entry.finalCost ?? old.finalCost
         entry.model = entry.model ?? old.model
         entry.turnCount = entry.turnCount ?? old.turnCount
+        entry.t3Thread = entry.t3Thread ?? old.t3Thread
     }
     var result = [entry] + entries.filter { $0.sessionId != entry.sessionId }
     if result.count > maxEntries {

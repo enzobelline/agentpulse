@@ -55,6 +55,7 @@ Hook execution takes ~23ms. Claude does not noticeably pause.
 | `status` | CLI argument to update_status.py | Every event | running/waiting/done/closed |
 | `pid` | `os.getppid()` | Every event | Dead PID detection (reaper) |
 | `tty` | `AGENTPULSE_TTY` env var (from wrapper) | Every event | Session attach (Terminal window focus) |
+| `t3_thread` | `T3CODE_THREAD_ID`, if T3 is the parent process | Every event | Opening the thread in T3 |
 | `summary` | Extracted from UserPromptSubmit prompt | On prompt submit | Display label |
 | `activity` | Extracted from PostToolUse tool_name/input | On tool use | Live activity label |
 | `symbol` | Assigned from pool on first event | Once per session | Visual identity in menubar |
@@ -141,6 +142,12 @@ The directory drives:
 
 `session["tty"]` is the Terminal tab's TTY device path (e.g. `/dev/ttys003`). Captured by the shell wrapper via `ps -p $PPID -o tty=`. Used exclusively for session-attach (finding and focusing the Terminal window on click).
 
+### T3 threads
+
+`session["t3_thread"]` marks a session as a T3 thread. `T3CODE_THREAD_ID` and `CLAUDE_CODE_ENTRYPOINT` aren't proof, because a Claude started by a script inside a thread inherits both. So the hook also requires that Claude has no terminal and that its parent process is the T3 app (`t3_thread_id`). If unsure, it is an ordinary session. Once confirmed, the mark is kept for as long as that process runs, even if the session leaves the list, because the parent changes if T3 quits first. The check runs before the hook takes the shared lock, so a slow `ps` can't hold up the app.
+
+The mark is copied to the shadow file, history and saved workspaces, because T3 stops Claude while a thread is idle. A marked session is never resumed in Terminal: that would make a second copy. Clicking it opens `t3code://threads/<environment>/<thread>` (`t3ThreadLink`), with the environment ID read from `~/.t3/userdata/environment-id`. If that fails, an alert says so.
+
 ## AppleScript Usage
 
 AgentPulse uses AppleScript (`NSAppleScript`) in four places:
@@ -164,7 +171,7 @@ The global hotkey needs no permission: `GlobalHotkey.swift` registers the one sh
 - **Popover:** it is transient, so bringing Terminal forward closes it. `holdPopoverOpen` shows the message from Tile or Undo for two seconds and then closes it, whether or not Terminal came forward. A click inside keeps it open.
 - **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Windows moved by earlier actions stay in the history too, unless the user has since moved them by hand. Restore switches between the two layouts, and finishes a partly failed Restore before switching back. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
 - **Undo button:** the footer button that runs Restore is titled by `LayoutHistory.restoreTitle`: "Undo Tile", "Redo Snap", or "Undo Moves" when it covers more than one kind of action. Restoring a workspace starts a new history, and so does the first snap or tile after one, so "Undo Restore" returns to the layout just before it, even a tiled one. If no window had to move, there is nothing to undo and the button is hidden. Only windows left partway through a move are carried over.
-- **Workspaces** (`WorkspaceManager`, planning in `WorkspaceRestore.swift`): Save writes the sessions at once, then adds each window's frame from Terminal's own bounds, which needs only Automation and sees every Space. Restore All asks `claude agents --json` which sessions still run, so none is opened twice, even one that has left the list. If Claude can't answer, the process IDs in `session-shadow.json` do instead. Claude lists a session only once it has started, so ones resumed in the last 30 seconds count as running (`RecentlyOpened`). Ended sessions are resumed in new windows, except ones that ran without a terminal when saved (`ranWithoutTerminal`): T3 stops Claude while a thread is idle, so resuming it in Terminal would make a second copy. If that isn't certain, the session is resumed. Windows of running ones are moved, which the Undo button can reverse. Frames whose title bar would be off every screen move to the nearest one. Only Terminal windows have positions; windows on another Space can't be moved, and are reported only if Terminal says they are out of place.
+- **Workspaces** (`WorkspaceManager`, planning in `WorkspaceRestore.swift`): Save writes the sessions at once, then adds each window's frame from Terminal's own bounds, which needs only Automation and sees every Space. Restore All asks `claude agents --json` which sessions still run, so none is opened twice, even one that has left the list. If Claude can't answer, the process IDs in `session-shadow.json` do instead. Claude lists a session only once it has started, so ones resumed in the last 30 seconds count as running (`RecentlyOpened`). Ended sessions are resumed in new windows, except T3 threads (`t3Thread`) and others that ran without a terminal when saved (`ranWithoutTerminal`): T3 stops Claude while a thread is idle, so resuming it in Terminal would make a second copy. If that isn't certain, the session is resumed. Windows of running ones are moved, which the Undo button can reverse. Frames whose title bar would be off every screen move to the nearest one. Only Terminal windows have positions; windows on another Space can't be moved, and are reported only if Terminal says they are out of place.
 - **Focus Session** (`champion_session` in settings; "champion" in code): at most one session. It ranks first in the list and when tiling, and ends when cleared, replaced, dismissed, or the session exits.
 
 These are distinct from **terminal-notifier** which handles desktop notifications (banners). terminal-notifier and AppleScript serve completely different purposes:
@@ -228,7 +235,7 @@ Rules both follow (`HistoryFile` in AgentPulseLib; `load_history` and `save_hist
 
 **Clear** also deletes damaged copies, backfill backups, and shadow copies of sessions that have ended.
 
-Clicking a history entry runs `cd <directory> && claude --resume <sessionId>` in a new Terminal window. The `sessionId` from hooks IS the same UUID used by `claude --resume`.
+Double-clicking a history entry opens its T3 thread if it has one. Otherwise it runs `cd <directory> && claude --resume <sessionId>` in a new Terminal window. The `sessionId` from hooks IS the same UUID used by `claude --resume`.
 
 ### History management
 
@@ -327,7 +334,7 @@ The group header shows the parent repo's basename. Worktree sessions display bot
 
 ### Clicking a banner
 
-terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
+terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts, after which only T3 threads found in history still open. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
 
 ### Untrusted text
 

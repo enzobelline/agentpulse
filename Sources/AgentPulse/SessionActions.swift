@@ -11,16 +11,33 @@ final class SessionActions {
         self.store = store
     }
 
-    // MARK: - Go to Terminal
+    // MARK: - Open Session
 
-    func goToTerminal(key: String) {
+    /// Goes to the session's Terminal tab, or its thread in T3.
+    func openSession(key: String) {
         attachToSession(key: key)
+    }
+
+    func openT3Thread(_ thread: String) {
+        let environment = (try? String(contentsOfFile: Constants.t3EnvironmentFile, encoding: .utf8)) ?? ""
+        guard let link = t3ThreadLink(environment: environment, thread: thread),
+              NSWorkspace.shared.open(link) else {
+            Self.showError("Couldn't Open T3", "Open the thread from T3 itself.")
+            return
+        }
     }
 
     /// Opens the session whose banner was clicked. `notified` is the session
     /// as it was when the banner appeared, used once it has left the list.
     func openFromNotification(key: String, notified: Session?) {
-        guard let session = store.sessions[key] ?? notified else { return }
+        guard let session = store.sessions[key] ?? notified else {
+            // The app has restarted since. T3 may have ended an idle thread's
+            // Claude by now, but the thread itself is still there.
+            if let thread = SessionHistory.shared.load().first(where: { $0.sessionId == key })?.t3Thread {
+                openT3Thread(thread)
+            }
+            return
+        }
         attach(to: session, key: key)
     }
 
@@ -32,6 +49,7 @@ final class SessionActions {
     /// Selects and raises the session's Terminal tab if it still exists,
     /// otherwise opens a new Terminal window that resumes the session, or just
     /// goes to its directory if Claude is still running somewhere else.
+    /// A T3 thread opens in T3 instead, and `handle` isn't called.
     /// `handle` receives the resulting window's CGWindowID on the main
     /// thread (nil when it couldn't be determined), or the failure when no
     /// window could be raised or opened.
@@ -52,6 +70,8 @@ final class SessionActions {
         switch resolveAttachAction(session: session, sessionKey: key) {
         case .openTerminal(let dir):
             openTerminal(running: terminalCommand(directory: dir), then: handle)
+        case .openT3Thread(let thread):
+            openT3Thread(thread)
         case .activateWindow(let tty):
             runAttachScript(tty: tty) { [weak self] result in
                 switch result {

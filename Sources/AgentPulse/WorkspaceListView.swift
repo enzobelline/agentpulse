@@ -391,17 +391,24 @@ struct WorkspaceSessionRow: View {
             }
             .onTapGesture { onToggle() }
             .contextMenu {
-                Button("Resume Session") {
-                    dismiss?()
-                    actions.resumeSession(directory: session.directory, sessionId: session.sessionId)
-                }
-                Button("Resume (Skip Perms)") {
-                    dismiss?()
-                    actions.resumeSessionDangerous(directory: session.directory, sessionId: session.sessionId)
-                }
-                Divider()
-                Button("Copy Resume Command") {
-                    actions.copyResumeCommand(directory: session.directory, sessionId: session.sessionId)
+                if let thread = session.t3Thread {
+                    Button("Open in T3") {
+                        dismiss?()
+                        actions.openT3Thread(thread)
+                    }
+                } else {
+                    Button("Resume Session") {
+                        dismiss?()
+                        actions.resumeSession(directory: session.directory, sessionId: session.sessionId)
+                    }
+                    Button("Resume (Skip Perms)") {
+                        dismiss?()
+                        actions.resumeSessionDangerous(directory: session.directory, sessionId: session.sessionId)
+                    }
+                    Divider()
+                    Button("Copy Resume Command") {
+                        actions.copyResumeCommand(directory: session.directory, sessionId: session.sessionId)
+                    }
                 }
             }
 

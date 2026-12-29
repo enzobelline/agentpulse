@@ -65,7 +65,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 16) {
                     shortcutRow("⌃⌥A", "Toggle dropdown")
-                    shortcutRow("Click", "Go to Terminal")
+                    shortcutRow("Click", "Open session")
                     shortcutRow("Right-click", "Session actions")
                 }
             }

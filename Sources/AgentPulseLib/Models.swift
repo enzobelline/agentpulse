@@ -39,6 +39,9 @@ public struct Session: Codable {
     public var contextPct: Double?
     public var openTools: [ToolCall]?
     public var pendingPermissions: [ToolCall]?
+    /// The T3 thread this session belongs to. The hook sets it only when the
+    /// T3 app itself started Claude. Never resume such a session in Terminal.
+    public var t3Thread: String?
 
     public enum CodingKeys: String, CodingKey {
         case directory
@@ -59,6 +62,7 @@ public struct Session: Codable {
         case contextPct = "context_pct"
         case openTools = "open_tools"
         case pendingPermissions = "pending_permissions"
+        case t3Thread = "t3_thread"
     }
 
     public init(directory: String? = nil, name: String, status: String, updatedAt: TimeInterval, startedAt: TimeInterval? = nil, summary: String? = nil, sequenceNum: Int? = nil, pid: Int? = nil, symbol: String? = nil, activity: String? = nil, tty: String? = nil, lastMessage: String? = nil, displayName: String? = nil, keywords: [String]? = nil, contextPct: Double? = nil) {
@@ -198,6 +202,8 @@ public struct HistoryEntry: Codable, Equatable {
     public var finalCost: Double?
     public var model: String?
     public var turnCount: Int?
+    /// See `Session.t3Thread`.
+    public var t3Thread: String?
 
     public enum CodingKeys: String, CodingKey {
         case symbol, directory, summary
@@ -212,9 +218,10 @@ public struct HistoryEntry: Codable, Equatable {
         case finalCost = "final_cost"
         case model
         case turnCount = "turn_count"
+        case t3Thread = "t3_thread"
     }
 
-    public init(symbol: String, directory: String, summary: String, sessionId: String, startedAt: TimeInterval, endedAt: TimeInterval, lastMessage: String? = nil, displayName: String? = nil, keywords: [String]? = nil, promptTimeline: [String]? = nil, finalContextPct: Double? = nil, finalCost: Double? = nil, model: String? = nil, turnCount: Int? = nil) {
+    public init(symbol: String, directory: String, summary: String, sessionId: String, startedAt: TimeInterval, endedAt: TimeInterval, lastMessage: String? = nil, displayName: String? = nil, keywords: [String]? = nil, promptTimeline: [String]? = nil, finalContextPct: Double? = nil, finalCost: Double? = nil, model: String? = nil, turnCount: Int? = nil, t3Thread: String? = nil) {
         self.symbol = symbol
         self.directory = directory
         self.summary = summary
@@ -229,5 +236,6 @@ public struct HistoryEntry: Codable, Equatable {
         self.finalCost = finalCost
         self.model = model
         self.turnCount = turnCount
+        self.t3Thread = t3Thread
     }
 }

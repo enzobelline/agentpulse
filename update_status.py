@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -226,13 +227,13 @@ def record_to_history(session, session_key, now):
         "started_at": session.get("started_at", now),
         "ended_at": now,
     }
-    for key in ("last_message", "display_name", "keywords", "prompt_timeline"):
+    for key in ("last_message", "display_name", "keywords", "prompt_timeline", "t3_thread"):
         if session.get(key):
             entry[key] = session[key]
     history = load_history()
     for old in history:
         if old.get("session_id") == session_key:
-            for k in FINAL_KEYS + ("display_name",):
+            for k in FINAL_KEYS + ("display_name", "t3_thread"):
                 if old.get(k) is not None:
                     entry.setdefault(k, old[k])
     save_history([entry] + [h for h in history if h.get("session_id") != session_key])
@@ -822,6 +823,52 @@ def track_permissions(session, status, stdin_data, now):
     return status
 
 
+T3_EXECUTABLE = re.compile(r"/T3 Code[^/]*\.app/Contents/MacOS/")
+
+
+def _ps(field, pid):
+    """One field of a process from ps, or "" if it can't be read."""
+    try:
+        result = subprocess.run(["/bin/ps", "-o", f"{field}=", "-p", str(pid)],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+        return result.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _started_by_t3(pid):
+    """Whether the T3 app itself is the parent of process `pid`."""
+    parent = _ps("ppid", pid)
+    return parent.isdigit() and bool(T3_EXECUTABLE.search(_ps("comm", parent)))
+
+
+def _last_seen_session(session_key):
+    """The session as of its previous event, even if it has left the list."""
+    try:
+        with open(STATUS_FILE, "r") as f:
+            session = json.load(f)["sessions"].get(session_key)
+    except (OSError, ValueError, KeyError):
+        session = None
+    return session or _load_shadow().get(session_key, {})
+
+
+def t3_thread_id(session_key, pid, tty_path):
+    """The T3 thread this Claude process belongs to, or None if unsure.
+
+    The variable alone proves nothing: a Claude started by a script inside a
+    T3 thread inherits it. Call without the lock: ps could be slow, and the app
+    waits for that lock.
+    """
+    thread = os.environ.get("T3CODE_THREAD_ID", "").strip()
+    if not thread or tty_path:
+        return None
+    # Checked before. If T3 has quit since, its processes have a new parent.
+    session = _last_seen_session(session_key)
+    if session.get("t3_thread") == thread and session.get("pid") == pid:
+        return thread
+    return thread if _started_by_t3(pid) else None
+
+
 def update_status(status, summary=None, stdin_data=None):
     """Update the status for the current session (keyed by session_id)."""
     if stdin_data is None:
@@ -842,6 +889,7 @@ def update_status(status, summary=None, stdin_data=None):
     if tty_env and tty_env not in ("??", "?", "not a tty", ""):
         tty_path = f"/dev/{tty_env}"
 
+    t3_thread = t3_thread_id(session_key, pid, tty_path) if status != "closed" else None
     history_failed = False
 
     with shared_lock():
@@ -923,6 +971,11 @@ def update_status(status, summary=None, stdin_data=None):
             # Unrelated tool events don't reset how long a session has waited
             if not still_waiting or "updated_at" not in session:
                 session["updated_at"] = now
+            t3_mark_changed = t3_thread != session.get("t3_thread")
+            if t3_thread:
+                session["t3_thread"] = t3_thread
+            else:
+                session.pop("t3_thread", None)
             session["pid"] = pid
             if tty_path:
                 session["tty"] = tty_path
@@ -984,13 +1037,14 @@ def update_status(status, summary=None, stdin_data=None):
 
             # Update shadow file for history recording (skip high-frequency tool events — no history data)
             hook_event = stdin_data.get("hook_event_name", "")
-            if hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
+            if t3_mark_changed or hook_event not in ("PostToolUse", "PreToolUse", "PostToolUseFailure"):
                 shadow_fields = {
                     "directory": session.get("directory", cwd),
                     "name": session.get("name", name),
                     "started_at": session.get("started_at"),
                     "pid": pid,
                     "display_name": session.get("display_name"),
+                    "t3_thread": t3_thread,
                 }
                 sym = session.get("symbol")
                 if sym:

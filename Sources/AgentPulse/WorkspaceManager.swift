@@ -15,6 +15,8 @@ struct WorkspaceSession: Codable {
     /// True if the session was running without a terminal, inside an app such
     /// as T3. Nil if that isn't certain, and in older workspaces.
     var ranWithoutTerminal: Bool?
+    /// See `Session.t3Thread`. Nil in older workspaces.
+    var t3Thread: String?
 }
 
 struct WorkspaceSnapshot: Codable, Identifiable {
@@ -77,7 +79,8 @@ final class WorkspaceManager {
                     directory: session.directory ?? session.name,
                     displayName: session.displayName,
                     promptTimeline: session.promptTimeline,
-                    ranWithoutTerminal: Self.runsWithoutTerminal(session) ? true : nil
+                    ranWithoutTerminal: Self.runsWithoutTerminal(session) ? true : nil,
+                    t3Thread: session.t3Thread
                 )
             }
         )
@@ -149,7 +152,9 @@ final class WorkspaceManager {
         let plan = planWorkspaceRestore(
             sessions: snapshot.sessions.map { ($0.sessionId, $0.windowFrame) },
             running: running, windows: windows, justOpened: recentlyOpened.ids(),
-            withoutTerminal: Set(snapshot.sessions.filter { $0.ranWithoutTerminal == true }.map(\.sessionId)))
+            withoutTerminal: Set(snapshot.sessions.filter {
+                $0.ranWithoutTerminal == true || $0.t3Thread != nil
+            }.map(\.sessionId)))
         if plan.onlyLeavesAlone {
             return "Its sessions ran in another app, not in Terminal. Continue them there."
         }
