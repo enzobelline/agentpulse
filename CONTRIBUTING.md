@@ -8,7 +8,7 @@ Thanks for your interest in contributing! AgentPulse is a native macOS menubar a
 git clone https://github.com/enzobelline/agentpulse.git
 cd agentpulse
 swift build -c release    # compiles the app binary
-swift test                # runs 145 tests across 7 suites
+swift test                # runs the Swift tests
 ```
 
 Requirements:
@@ -39,9 +39,17 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed data flows and design decisi
 ## Development Workflow
 
 1. Make your changes
-2. Run `swift test` — all 145+ tests must pass
-3. Build and test manually: `swift build -c release && pkill -f AgentPulse`
-   (LaunchAgent auto-restarts with the new binary)
+2. Run the tests, which must all pass (CI runs both):
+   ```bash
+   swift test
+   /usr/bin/python3 -m unittest discover Tests
+   ```
+3. Build and test manually: `./install.sh`
+   (rebuilds `AgentPulse.app` and restarts it. It also updates the hooks in
+   `~/.claude/settings.json` and the LaunchAgent. `swift build` alone doesn't
+   change the running app.) Run it from your main checkout, not a git worktree:
+   the hooks and LaunchAgent point at the folder you run it from.
+   macOS may ask you to allow AgentPulse to control windows again afterwards.
 4. Open the menubar dropdown, verify your change works
 
 ## Writing Tests
@@ -65,7 +73,7 @@ Tests go in `Tests/AgentPulseTests/`. Name the file after the feature: `MyFeatur
 
 - Keep PRs focused — one feature or fix per PR
 - Include tests for new logic (especially if it can go in AgentPulseLib)
-- Run `swift test` before submitting
+- Run both test commands above before submitting
 - Describe what changed and why in the PR description
 - If it changes UI behavior, describe how to manually verify
 
