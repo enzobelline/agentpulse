@@ -81,6 +81,14 @@ struct T3ThreadListTests {
         #expect(list(thread("b")).unknownFolders(in: sessions) == ["/repo"])
     }
 
+    @Test("Only projects whose rows can change are asked about often")
+    func activeProjects() {
+        var list = list(thread("a", settled: true))
+        list.addProject(folder: "/two", threads: [thread("z", project: "Q")])
+        #expect(list.activeProjects(in: [:]) == ["Q"])
+        #expect(list.activeProjects(in: ["s": session("running", thread: "a")]) == ["P", "Q"])
+    }
+
     @Test("The list survives saving")
     func saved() throws {
         let list = list(thread("a", waiting: true), thread("b", settled: true))
@@ -144,8 +152,14 @@ struct T3ThreadListTests {
 
     // MARK: - Folders
 
-    @Test("Worktrees and subfolders map to the main checkout")
-    func repository() throws {
+    @Test("A kept row's key still names its thread once the row is gone")
+    func keptKey() {
+        #expect(keptThreadId("t3:mcp:launch:b9") == "mcp:launch:b9")
+        #expect(keptThreadId("5993b570-eae0") == nil)
+    }
+
+    @Test("Only worktrees map to the main checkout, keeping the subfolder")
+    func worktrees() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
         defer { try? files.removeItem(at: root) }
@@ -155,9 +169,11 @@ struct T3ThreadListTests {
         }
         try "gitdir: \(main.path)/.git/worktrees/x\n"
             .write(to: tree.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
-        #expect(mainRepository(of: main.path) == main.path)
-        #expect(mainRepository(of: main.path + "/sub") == main.path)
-        #expect(mainRepository(of: tree.path) == main.path)
-        #expect(mainRepository(of: "/nonexistent/folder") == "/nonexistent/folder")
+        try files.createDirectory(at: tree.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        for folder in [main.path, main.path + "/sub", "/nonexistent/folder"] {
+            #expect(mainCheckout(of: folder) == folder)
+        }
+        #expect(mainCheckout(of: tree.path) == main.path)
+        #expect(mainCheckout(of: tree.path + "/sub") == main.path + "/sub")
     }
 }

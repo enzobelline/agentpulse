@@ -96,6 +96,13 @@ public struct T3ThreadList: Codable, Equatable, Sendable {
             return session.directory
         })
     }
+
+    /// Projects whose rows could change: ones with an unsettled thread or a
+    /// running session. A new thread elsewhere shows up as an unknown folder.
+    public func activeProjects(in sessions: [String: Session]) -> Set<String> {
+        let live = Set(sessions.values.compactMap(\.t3Thread))
+        return Set(threads.filter { !$0.settled || live.contains($0.threadId) }.map(\.projectId))
+    }
 }
 
 // MARK: - Rows
@@ -106,6 +113,11 @@ public let outOfDateStatus = "unknown"
 
 /// Whether a row stands for a T3 thread without a running Claude.
 public func isKeptThread(_ key: String) -> Bool { key.hasPrefix(keptRowPrefix) }
+
+/// The thread a kept row stands for, even once the row itself is gone.
+public func keptThreadId(_ key: String) -> String? {
+    isKeptThread(key) ? String(key.dropFirst(keptRowPrefix.count)) : nil
+}
 
 /// The sessions plus one row for each unsettled thread that has none.
 ///
@@ -152,23 +164,24 @@ func t3Time(_ text: String) -> TimeInterval? {
 
 // MARK: - Folders
 
-/// The repository a folder belongs to, or the folder itself if there is none.
-/// T3 gives threads their own git worktrees; those map to the main checkout,
-/// so a project's threads share one group.
-public func mainRepository(of folder: String) -> String {
+/// The same folder in the main checkout if `folder` is in a linked git
+/// worktree, otherwise `folder` itself. T3 gives threads their own worktrees,
+/// and a project's threads should share one group.
+public func mainCheckout(of folder: String) -> String {
     var url = URL(fileURLWithPath: folder).standardizedFileURL
+    var subfolders: [String] = []
     while url.path != "/" {
         let git = url.appendingPathComponent(".git")
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: git.path, isDirectory: &isDirectory) {
-            if isDirectory.boolValue { return url.path }
             // A worktree's .git file says "gitdir: <main>/.git/worktrees/<name>"
-            if let text = try? String(contentsOf: git, encoding: .utf8), text.hasPrefix("gitdir: "),
-               let end = text.range(of: "/.git/worktrees/", options: .backwards) {
-                return String(text[text.index(text.startIndex, offsetBy: 8)..<end.lowerBound])
-            }
-            return url.path
+            guard !isDirectory.boolValue,
+                  let text = try? String(contentsOf: git, encoding: .utf8), text.hasPrefix("gitdir: "),
+                  let end = text.range(of: "/.git/worktrees/", options: .backwards) else { return folder }
+            let main = String(text[text.index(text.startIndex, offsetBy: 8)..<end.lowerBound])
+            return ([main] + subfolders).joined(separator: "/")
         }
+        subfolders.insert(url.lastPathComponent, at: 0)
         url.deleteLastPathComponent()
     }
     return folder

@@ -3,8 +3,8 @@ import Observation
 import AgentPulseLib
 
 /// Asks T3 for its threads with `t3 thread list --json`. Each call takes about
-/// half a second of processor time, so it runs only when something may have
-/// changed, and every 30 seconds otherwise.
+/// half a second of processor time, so it asks only about projects that may have
+/// changed, and every 30 seconds about those in the list.
 @MainActor
 @Observable
 final class T3ThreadStore {
@@ -12,14 +12,17 @@ final class T3ThreadStore {
     /// Why some rows may be out of date, by project.
     private(set) var problems: [String: String] = [:]
 
-    @ObservationIgnored private var nextCheck = Date.distantPast
     @ObservationIgnored private var isChecking = false
     @ObservationIgnored private var lastSeen: [String: String] = [:]
-    /// Folders T3 had no answer for, and when to ask again.
-    @ObservationIgnored private var retryFolder: [String: Date] = [:]
-    @ObservationIgnored private var repositories: [String: String] = [:]
+    /// When to ask about each project next.
+    @ObservationIgnored private var nextCheck: [String: Date] = [:]
+    /// When to ask again about a folder that was looked up.
+    @ObservationIgnored private var nextLookup: [String: Date] = [:]
+    @ObservationIgnored private var mainFolders: [String: String] = [:]
 
     private static let interval: TimeInterval = 30
+    /// For projects with nothing in the list, and folders T3 couldn't place.
+    private static let slowInterval: TimeInterval = 300
     private static let file = "\(Constants.claudeDir)/agentpulse-t3-threads.json"
     private static let t3Paths: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -42,47 +45,82 @@ final class T3ThreadStore {
         list.threads.first { $0.threadId == id }.flatMap { problems[$0.projectId] }
     }
 
-    /// `mainRepository`, remembered because the list redraws every second.
-    func repository(of folder: String) -> String {
-        if let known = repositories[folder] { return known }
-        let repository = mainRepository(of: folder)
-        repositories[folder] = repository
-        return repository
+    /// `mainCheckout`, remembered because the list redraws every second.
+    func mainFolder(of folder: String) -> String {
+        if let known = mainFolders[folder] { return known }
+        let main = mainCheckout(of: folder)
+        mainFolders[folder] = main
+        return main
     }
 
     /// Called every second.
     func tick(sessions: [String: Session]) {
-        let seen = sessions.filter { $0.value.t3Thread != nil }.mapValues(\.status)
+        let seen = Dictionary(sessions.values.compactMap { session in
+            session.t3Thread.map { ($0, session.status) }
+        }, uniquingKeysWith: { first, _ in first })
         if seen != lastSeen {
-            lastSeen = seen
             // T3 updates its own list a moment after Claude's hook runs.
-            nextCheck = min(nextCheck, Date().addingTimeInterval(2))
+            let soon = Date().addingTimeInterval(2)
+            for thread in list.threads where seen[thread.threadId] != lastSeen[thread.threadId] {
+                nextCheck[thread.projectId] = min(nextCheck[thread.projectId] ?? soon, soon)
+            }
+            lastSeen = seen
         }
-        if Date() >= nextCheck { check(sessions: sessions) }
+        check(sessions: sessions)
     }
 
-    /// Asks T3 now, unless it is already being asked.
-    func check(sessions: [String: Session]) {
-        let hasThreads = sessions.values.contains { $0.t3Thread != nil }
-        guard !isChecking, hasThreads || !list.projects.isEmpty else { return }
+    /// Asks T3 now about every project in the list.
+    func checkNow(sessions: [String: Session]) {
+        for id in list.activeProjects(in: sessions) { nextCheck[id] = nil }
+        check(sessions: sessions)
+    }
+
+    private func check(sessions: [String: Session]) {
+        guard !isChecking else { return }
+        let now = Date()
+        let projects = list.projects.keys.filter { now >= nextCheck[$0] ?? .distantPast }
+        let folders = list.unknownFolders(in: sessions).filter { now >= nextLookup[$0] ?? .distantPast }
+        guard !projects.isEmpty || !folders.isEmpty else { return }
         isChecking = true
-        nextCheck = Date().addingTimeInterval(Self.interval)
+        // Set before asking, so a change during the wait can bring them forward
+        let active = list.activeProjects(in: sessions)
+        for id in projects {
+            nextCheck[id] = now.addingTimeInterval(active.contains(id) ? Self.interval : Self.slowInterval)
+        }
+        for folder in folders { nextLookup[folder] = now.addingTimeInterval(Self.slowInterval) }
         let t3 = Self.t3Paths.first { FileManager.default.isExecutableFile(atPath: $0) }
         Task {
             var new = list
-            var problems: [String: String] = [:]
-            for id in new.projects.keys {
+            var problems = self.problems
+            var isRunning = true
+            for id in projects where isRunning {
                 let answer = await Self.ask(t3, project: id)
-                if !new.update(project: id, with: answer) {
-                    problems[id] = answer == .notRunning ? "T3 not running" : "T3 not answering"
+                if new.update(project: id, with: answer) {
+                    problems[id] = nil
+                } else if answer == .notRunning {
+                    isRunning = false
+                    for id in new.projects.keys { problems[id] = "T3 not running" }
+                } else {
+                    problems[id] = "T3 not answering"
                 }
             }
-            for folder in new.unknownFolders(in: sessions) where Date() >= retryFolder[folder] ?? .distantPast {
-                if case .threads(let threads) = await Self.ask(t3, project: folder) {
-                    new.addProject(folder: repository(of: folder), threads: threads)
+            for folder in folders where isRunning {
+                switch await Self.ask(t3, project: folder) {
+                case .threads(let threads):
+                    new.addProject(folder: mainFolder(of: folder), threads: threads)
+                    for id in Set(threads.map(\.projectId)) { problems[id] = nil }
+                case .notRunning:
+                    isRunning = false
+                    nextLookup[folder] = nil
+                case .failed: nextLookup[folder] = now.addingTimeInterval(Self.interval)
+                case .noSuchProject: break
                 }
-                // Also after success: the thread itself may be missing.
-                retryFolder[folder] = Date().addingTimeInterval(Self.interval)
+            }
+            if !isRunning {
+                // One question is enough to notice T3 is back
+                let later = now.addingTimeInterval(Self.interval)
+                for id in new.projects.keys { nextCheck[id] = later }
+                for folder in folders { nextLookup[folder] = later }
             }
             if self.problems != problems { self.problems = problems }
             if new != list {

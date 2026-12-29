@@ -51,7 +51,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             // .accessory apps don't auto-activate, and without activation
             // NSPopover's .transient behavior can't detect outside clicks.
             NSApp.activate(ignoringOtherApps: true)
-            store.t3Threads.check(sessions: store.sessions)
+            store.t3Threads.checkNow(sessions: store.sessions)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }

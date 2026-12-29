@@ -154,7 +154,9 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - "Needs you" is `waitingForInput`. During an approval prompt `status` stays "running", and it is "waiting" while T3 only watches a pull request.
 - A row goes when T3 reports its thread as settled or stops listing it. If T3 is closed or its answer can't be read, rows stay without a status.
 - T3 can't list projects, so AgentPulse asks about folders where it has seen a T3 session, then remembers the project ID. The command runs from `/`, and every answer's project ID is checked: T3 treats an unknown ID as a path, which can match the project in the current folder.
-- Each call costs about 0.5 s of CPU. It runs when the popover opens, 2 seconds after a T3 session changes, and every 30 seconds.
+- Each call costs about 0.5 s of CPU. It runs for every project in the list when the popover opens and every 30 seconds, and for one project 2 seconds after one of its sessions changes. Projects with nothing to show are asked about every 5 minutes. If T3 is closed, one call finds out for all of them.
+- T3 leaves threads that work as another thread's subagent, and side chats, out of its list. They have a row only while their Claude runs.
+- If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
 
 ## AppleScript Usage
 

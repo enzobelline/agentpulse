@@ -15,6 +15,8 @@ final class SessionActions {
 
     /// Goes to the session's Terminal tab, or its thread in T3.
     func openSession(key: String) {
+        // The row may have gone while its menu was open
+        if let thread = keptThreadId(key) { return openT3Thread(thread) }
         attachToSession(key: key)
     }
 
@@ -57,7 +59,7 @@ final class SessionActions {
         key: String,
         then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
-        attach(to: store.rows[key], key: key, then: handle)
+        attach(to: store.sessions[key], key: key, then: handle)
     }
 
     private func attach(

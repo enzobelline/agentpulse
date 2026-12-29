@@ -295,7 +295,7 @@ struct PopoverContentView: View {
             let dir = session.directory ?? session.name
             // T3's worktrees go under their project, where the kept row will be
             let gk = AgentPulseLib.groupKey(
-                forDirectory: session.t3Thread == nil ? dir : store.t3Threads.repository(of: dir))
+                forDirectory: session.t3Thread == nil ? dir : store.t3Threads.mainFolder(of: dir))
             if let idx = groupIndex[gk] {
                 groups[idx].items.append((key: key, session: session))
             } else {
