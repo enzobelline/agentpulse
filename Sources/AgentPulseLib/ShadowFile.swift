@@ -22,6 +22,16 @@ public struct ShadowFile: Sendable {
         (read() ?? [:]).compactMapValues { Self.isEnded($0) ? Self.session($0) : nil }
     }
 
+    /// Session id → process id of every session still running, including ones
+    /// that have left the list.
+    public func runningPids() -> [String: Int] {
+        (read() ?? [:]).compactMapValues { value in
+            guard let entry = value as? [String: Any], let pid = entry["pid"] as? Int,
+                  let seen = entry["_updated"] as? Double, isProcessAlive(pid, lastSeen: seen) else { return nil }
+            return pid
+        }
+    }
+
     /// Drops the given sessions (nil means all), except ones still running.
     public func removeEnded(_ ids: Set<String>?) {
         update { entries in

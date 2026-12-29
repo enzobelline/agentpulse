@@ -196,7 +196,8 @@ final class WindowElement: Equatable {
 @Observable
 final class WindowLayoutState {
     static let shared = WindowLayoutState()
-    fileprivate(set) var canRestore = false
+    /// Title of the Undo button, or nil when there is nothing to undo.
+    fileprivate(set) var restoreTitle: String?
 }
 
 // MARK: - Window control
@@ -265,6 +266,14 @@ enum WindowControl {
         })
     }
 
+    /// `withAccessibility` for async callers: false if it wasn't granted.
+    static func requestAccess() async -> Bool {
+        await withCheckedContinuation { continuation in
+            withAccessibility({ continuation.resume(returning: true) },
+                              onUnavailable: { continuation.resume(returning: false) })
+        }
+    }
+
     // MARK: Terminal lookup
 
     private static var terminalApp: NSRunningApplication? {
@@ -319,13 +328,13 @@ enum WindowControl {
 
     // MARK: Layout history (Rectangle's restore concept)
 
-    /// Where the user had each window before a snap/tile moved it, so one bad
+    /// Where the user had each window before AgentPulse moved it, so one bad
     /// click is reversible. The rules live in LayoutHistory (AgentPulseLib).
     private static var layoutHistory = LayoutHistory<WindowElement>()
 
-    private static func recordAction(_ moves: [LayoutHistory<WindowElement>.Move]) {
-        layoutHistory.record(moves)
-        WindowLayoutState.shared.canRestore = layoutHistory.canRestore
+    private static func recordAction(_ moves: [LayoutHistory<WindowElement>.Move], as arrangement: Arrangement) {
+        layoutHistory.record(moves, as: arrangement)
+        WindowLayoutState.shared.restoreTitle = layoutHistory.restoreTitle
     }
 
     /// Switches between the user's layout and the arranged one. Returns why if
@@ -350,7 +359,7 @@ enum WindowControl {
                 return window.frame ?? frame
             }
         )
-        WindowLayoutState.shared.canRestore = layoutHistory.canRestore
+        WindowLayoutState.shared.restoreTitle = layoutHistory.restoreTitle
         terminalApp?.activate()
         return failure
     }
@@ -386,7 +395,7 @@ enum WindowControl {
         guard let visible = visibleScreenRect(for: current) else { return nil }
         let target = position.rect(in: visible, windowFrame: current)
         let (move, failure) = move(window, from: current, to: target)
-        recordAction([move])
+        recordAction([move], as: .snap)
         terminalApp?.activate()
         return failure
     }
@@ -431,6 +440,96 @@ enum WindowControl {
         })
     }
 
+    /// Asks Terminal which windows show `ttys`, and where they are. Needs only
+    /// the Automation permission, and sees windows on every Space. If Terminal
+    /// isn't running it has none, and asking would launch it.
+    static func queryWindows(
+        ttys: [String],
+        completion: @escaping @MainActor @Sendable (Result<[TerminalWindowRecord], Osascript.Failure>) -> Void
+    ) {
+        let safeTtys = ttys.filter { isValidTTY($0) }
+        guard !safeTtys.isEmpty, terminalApp != nil else { return completion(.success([])) }
+
+        let ttyList = safeTtys.map { "\"\($0)\"" }.joined(separator: ", ")
+        let script = """
+            tell application "Terminal"
+                set ttyList to {\(ttyList)}
+                set out to ""
+                repeat with w in windows
+                    try
+                        repeat with t in tabs of w
+                            if ttyList contains (tty of t) then
+                                set b to bounds of w
+                                set out to out & (tty of t) & "|" & (id of w) & "|" & (item 1 of b) & "|" & (item 2 of b) & "|" & (item 3 of b) & "|" & (item 4 of b) & linefeed
+                            end if
+                        end repeat
+                    end try
+                end repeat
+                return out
+            end tell
+            """
+
+        Osascript.run(script) { completion($0.map(parseTerminalWindowList)) }
+    }
+
+    // MARK: Place
+
+    /// Moves windows to saved frames. Repeats the search up to `attempts`
+    /// times, because a new window can take a moment to appear. `undoable` is
+    /// false for windows that had no place of the user's own before.
+    ///
+    /// Returns the windows that weren't found (usually on another Space), and
+    /// why if macOS or Terminal stopped the action.
+    static func place(
+        _ placements: [WindowPlacement], attempts: Int, undoable: Bool
+    ) async -> (notFound: [WindowPlacement], failure: AccessFailure?) {
+        let screens = NSScreen.screens.map { flipped($0.visibleFrame) }
+        var remaining = placements
+        var moves: [LayoutHistory<WindowElement>.Move] = []
+        var failure: AccessFailure?
+        defer { if undoable, !moves.isEmpty { recordAction(moves, as: .workspace) } }
+
+        for attempt in 1...max(attempts, 1) {
+            if attempt > 1 { try? await Task.sleep(for: .milliseconds(300)) }
+            switch terminalWindowElements() {
+            case .failure(.refused):
+                return (remaining, .refused)
+            case .failure(let reason):
+                failure = reason // Terminal may still be starting
+                continue
+            case .success(let windows):
+                failure = nil
+                for window in windows {
+                    guard let id = window.windowId,
+                          let index = remaining.firstIndex(where: { $0.windowId == id }) else { continue }
+                    let current: CGRect
+                    switch window.readFrame() {
+                    case .success(let frame?): current = frame
+                    case .success(nil): continue
+                    case .failure(let reason): return (remaining, reason)
+                    }
+                    let target = reachableFrame(remaining.remove(at: index).frame, on: screens)
+                    if framesMatch(current, target) {
+                        window.unminimizeIfNeeded()
+                        continue
+                    }
+                    let result = move(window, from: current, to: target)
+                    moves.append(result.move)
+                    if let reason = result.failure { return (remaining, reason) }
+                }
+            }
+            if remaining.isEmpty { break }
+        }
+        // Nothing had to move, but undoing an older action would now break up
+        // the restored layout. After a failure that action can still be undone.
+        if undoable, moves.isEmpty, failure == nil { recordAction([], as: .workspace) }
+        return (remaining, failure)
+    }
+
+    static func activateTerminal() {
+        terminalApp?.activate()
+    }
+
     // MARK: Tile
 
     /// Tiles the Terminal windows hosting `ttys` into a grid, in the given
@@ -454,29 +553,10 @@ enum WindowControl {
             return
         }
 
-        let ttyList = safeTtys.map { "\"\($0)\"" }.joined(separator: ", ")
-        let script = """
-            tell application "Terminal"
-                set ttyList to {\(ttyList)}
-                set out to ""
-                repeat with w in windows
-                    try
-                        repeat with t in tabs of w
-                            if ttyList contains (tty of t) then
-                                set b to bounds of w
-                                set out to out & (tty of t) & "|" & (id of w) & "|" & (item 1 of b) & "|" & (item 2 of b) & "|" & (item 3 of b) & "|" & (item 4 of b) & linefeed
-                            end if
-                        end repeat
-                    end try
-                end repeat
-                return out
-            end tell
-            """
-
-        Osascript.run(script) { result in
+        queryWindows(ttys: safeTtys) { result in
             switch result {
-            case .success(let output):
-                let plan = planTileWindows(records: parseTerminalWindowList(output), orderedTtys: safeTtys)
+            case .success(let records):
+                let plan = planTileWindows(records: records, orderedTtys: safeTtys)
                 tileWindows(plan: plan, completion: completion)
             case .failure(let failure):
                 let message = failure.isAutomationDenied
@@ -533,6 +613,9 @@ enum WindowControl {
         }
 
         let cells = gridCells(count: targets.count, in: visible)
+        guard !cells.isEmpty else {
+            return completion(0, selection.skipped, 0, "Only 1 window on this Space")
+        }
         var moves: [LayoutHistory<WindowElement>.Move] = []
         var failure: AccessFailure?
         for (target, cell) in zip(targets, cells) where failure == nil {
@@ -540,7 +623,7 @@ enum WindowControl {
             moves.append(result.move)
             failure = result.failure
         }
-        recordAction(moves)
+        recordAction(moves, as: .tile)
         terminalApp?.activate()
         completion(moves.count, selection.skipped, selection.droppedByCap, failure?.message)
     }

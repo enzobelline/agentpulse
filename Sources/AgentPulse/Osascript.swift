@@ -20,6 +20,12 @@ enum Osascript {
         var isAutomationDenied: Bool {
             stderr.contains("-1743") || stderr.contains("Not authorized")
         }
+
+        var message: String {
+            isAutomationDenied
+                ? "AgentPulse isn't allowed to control Terminal. Turn it on in System Settings → Privacy & Security → Automation."
+                : "Terminal didn't respond."
+        }
     }
 
     static func run(

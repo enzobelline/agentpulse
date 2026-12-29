@@ -45,6 +45,15 @@ struct ShadowFileTests {
         }
     }
 
+    @Test("Only sessions whose process is alive count as running")
+    func running() throws {
+        try withTemp { file, url in
+            #expect(file.runningPids() == ["live": Int(getpid())])
+            try FileManager.default.removeItem(at: url)
+            #expect(file.runningPids().isEmpty)
+        }
+    }
+
     @Test("Removing never drops a running session")
     func removeEnded() throws {
         try withTemp { file, url in

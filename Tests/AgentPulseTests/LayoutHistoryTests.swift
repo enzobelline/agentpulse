@@ -20,7 +20,7 @@ private struct Desktop {
 
     init(_ frames: [String: CGRect]) { self.frames = frames }
 
-    mutating func arrange(_ targets: [String: CGRect]) {
+    mutating func arrange(_ targets: [String: CGRect], as arrangement: Arrangement = .tile) {
         var moves: [LayoutHistory<String>.Move] = []
         for (window, target) in targets.sorted(by: { $0.key < $1.key }) {
             let before = frames[window]!
@@ -29,7 +29,7 @@ private struct Desktop {
             frames[window] = actual
             moves.append(.init(window: window, before: before, after: actual))
         }
-        history.record(moves)
+        history.record(moves, as: arrangement)
     }
 
     mutating func restore() {
@@ -305,7 +305,7 @@ struct LayoutHistoryTests {
         var desktop = Desktop(bigLayout)
         desktop.history.record([
             .init(window: "a", before: bigLayout["a"]!, interruptedOnTheWayTo: tiledAB["a"]!)
-        ])
+        ], as: .snap)
         desktop.frames["a"]?.size = tiledAB["a"]!.size
         desktop.arrange(["b": tiledAB["b"]!])
         desktop.restore()
@@ -323,6 +323,85 @@ struct LayoutHistoryTests {
         desktop.frames["a"] = byHand
         desktop.restore()
         #expect(desktop.frames["a"] == byHand)
+    }
+
+    @Test("The button says what it will do next")
+    func title() {
+        var desktop = Desktop(userLayout)
+        #expect(desktop.history.restoreTitle == nil)
+        desktop.arrange(tiledAB)
+        #expect(desktop.history.restoreTitle == "Undo Tile")
+        desktop.restore()
+        #expect(desktop.history.restoreTitle == "Redo Tile")
+        desktop.restore()
+        #expect(desktop.history.restoreTitle == "Undo Tile")
+        desktop.arrange(["c": rect(3000)], as: .snap)
+        #expect(desktop.history.restoreTitle == "Undo Moves")
+        desktop.restore()
+        #expect(desktop.frames == userLayout)
+        desktop.arrange(["c": rect(3000)], as: .workspace)
+        #expect(desktop.history.restoreTitle == "Undo Restore")
+    }
+
+    @Test("Undo Restore returns to the layout just before it, not to an older one")
+    func undoWorkspace() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(tiledAB)
+        let tiled = desktop.frames
+        desktop.arrange(["a": rect(3000), "c": rect(4000)], as: .workspace)
+        let restored = desktop.frames
+        #expect(desktop.history.restoreTitle == "Undo Restore")
+        desktop.restore()
+        #expect(desktop.frames == tiled)
+        desktop.restore()
+        #expect(desktop.frames == restored)
+    }
+
+    @Test("After a workspace whose windows were already in place, an older tile can't be undone")
+    func workspaceWithoutMoves() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(tiledAB)
+        let tiled = desktop.frames
+        desktop.arrange([:]) // a tile that moved nothing changes nothing
+        #expect(desktop.history.restoreTitle == "Undo Tile")
+        desktop.arrange([:], as: .workspace)
+        #expect(desktop.history.restoreTitle == nil)
+        desktop.restore()
+        #expect(desktop.frames == tiled)
+    }
+
+    @Test("Undoing a second workspace returns to the first")
+    func undoSecondWorkspace() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(tiledAB, as: .workspace)
+        let first = desktop.frames
+        desktop.arrange(["a": rect(3000)], as: .workspace)
+        desktop.restore()
+        #expect(desktop.frames == first)
+    }
+
+    @Test("Undo Tile after a restored workspace returns to the workspace")
+    func tileAfterWorkspace() {
+        var desktop = Desktop(userLayout)
+        desktop.arrange(["a": rect(3000), "c": rect(4000)], as: .workspace)
+        let restored = desktop.frames
+        desktop.arrange(tiledAB)
+        #expect(desktop.history.restoreTitle == "Undo Tile")
+        desktop.restore()
+        #expect(desktop.frames == restored)
+    }
+
+    @Test("Restoring a workspace keeps the place of a window left partway")
+    func workspaceAfterInterruptedMove() {
+        var desktop = Desktop(bigLayout)
+        desktop.history.record([
+            .init(window: "a", before: bigLayout["a"]!, interruptedOnTheWayTo: tiledAB["a"]!)
+        ], as: .snap)
+        desktop.frames["a"]?.size = tiledAB["a"]!.size
+        desktop.arrange(["b": tiledAB["b"]!], as: .workspace)
+        desktop.restore()
+        #expect(desktop.frames["a"] == bigLayout["a"])
+        #expect(desktop.frames["b"] == bigLayout["b"])
     }
 
     @Test("Closed windows are dropped; the rest still restore")

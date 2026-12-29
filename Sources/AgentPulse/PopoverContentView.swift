@@ -11,6 +11,8 @@ enum PopoverTab: String, CaseIterable {
 struct PopoverContentView: View {
     var store: SessionStore
     var dismiss: (() -> Void)?
+    /// Keeps the popover up long enough to read a message, then closes it.
+    var holdOpen: (() -> Void)?
     var actions: SessionActions
     @State private var selectedTab: PopoverTab = .active
     @State private var spinnerIdx = 0
@@ -181,7 +183,9 @@ struct PopoverContentView: View {
                             .transition(.opacity)
                     } else {
                         FooterButton(title: "Save", color: .blue) {
-                            WorkspaceManager.shared.save(sessions: sessions)
+                            WorkspaceManager.shared.save(sessions: sessions) {
+                                showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: "Saved without window positions")
+                            }
                             withAnimation { showSavedConfirmation = true }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 withAnimation { showSavedConfirmation = false }
@@ -201,6 +205,7 @@ struct PopoverContentView: View {
                         FooterButton(title: "Tile Windows") {
                             actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
                                 showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
+                                holdOpen?()
                             }
                         }
                     }
@@ -209,10 +214,11 @@ struct PopoverContentView: View {
 
                 // Outside the sessions check: windows stay arranged after
                 // their sessions end, so the way back must stay too.
-                if layoutState.canRestore {
-                    FooterButton(title: "Restore Layout") {
+                if let title = layoutState.restoreTitle {
+                    FooterButton(title: title) {
                         actions.restoreWindowLayout { message in
                             showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
+                            holdOpen?()
                         }
                     }
                 }

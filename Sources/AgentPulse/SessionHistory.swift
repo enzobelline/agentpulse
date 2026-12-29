@@ -33,6 +33,9 @@ final class SessionHistory {
         if file.add(entry) { shadow.removeEnded([key]) }
     }
 
+    /// Every session still running, with its process id, from the hook's copies.
+    func runningPids() -> [String: Int] { shadow.runningPids() }
+
     /// Records sessions that ended after leaving the list without the hook
     /// saving them. `listed` ones are left to the reaper.
     func recordLeftovers(listed: Set<String>) {

@@ -174,9 +174,9 @@ struct WindowLayoutTests {
 
     // MARK: - gridCells
 
-    @Test("One window fills the visible frame")
+    @Test("A lone window has no grid, so tiling leaves it where it is")
     func gridOne() {
-        #expect(gridCells(count: 1, in: visible) == [visible])
+        #expect(gridCells(count: 1, in: visible).isEmpty)
     }
 
     @Test("Two windows split into side-by-side halves")

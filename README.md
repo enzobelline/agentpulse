@@ -66,7 +66,8 @@ Sessions needing attention (waiting/done) float to the top.
 - **Focus Session** — right-click one session to rank it above everything else in the list and when tiling
 - **Tile Windows** — arrange up to four session windows in a grid, in order of need: focused, waiting, done, then running
 - **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
-- **Restore Layout** — put every snapped or tiled window back where it was; click again to switch back
+- **Undo Tile / Undo Snap** — put every window AgentPulse moved back where it was; click again to redo. After Restore All it reads "Undo Restore" and undoes only that
+- **Workspaces** — Save remembers your open sessions and where their Terminal windows are; Restore All in the Workspaces tab resumes the ones that ended and puts every window back. T3 threads aren't reopened; continue them in T3
 - **Session History** — last 50 closed sessions with searchable history and one-click resume
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary
@@ -119,7 +120,7 @@ Keys are matched as substrings of the model ID (longest match wins), so both exa
   - macOS 26 and earlier: Accessibility
   - macOS 27.0 to 27.2: Device Control and Data Access
   - macOS 27.3 and later: System & App Protection Override
-- From macOS 27.3 you can have macOS ask every time. If you say no partway through, some windows stay where they were; Restore Layout still remembers their places
+- From macOS 27.3 you can have macOS ask every time. If you say no partway through, some windows stay where they were; the Undo button still remembers their places
 - Only windows on the current Space can be tiled; the footer shows how many were skipped
 - Tiling stops at four windows; the footer shows how many were "beyond cap"
 

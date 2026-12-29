@@ -144,6 +144,10 @@ struct WorkspaceListView: View {
             }
             historyCache = cache
         }
+        // Save adds window positions a moment after the workspace itself.
+        .onChange(of: WorkspaceManager.shared.changeCount) {
+            workspaces = WorkspaceManager.shared.loadAll()
+        }
     }
 
     /// Pull whatever metrics we can for a session — live first, history fallback.
@@ -263,6 +267,9 @@ struct WorkspaceRowView: View {
                     ForEach(workspace.sessions, id: \.sessionId) { session in
                         WorkspaceSessionRow(
                             session: session,
+                            positionNote: missingPositionNote(
+                                hasPosition: session.windowFrame != nil,
+                                positionsRecorded: workspace.positionsRecorded ?? false),
                             isExpanded: expandedSessionId == session.sessionId,
                             actions: actions,
                             dismiss: dismiss,
@@ -316,6 +323,7 @@ struct WorkspaceRowView: View {
 
 struct WorkspaceSessionRow: View {
     let session: WorkspaceSession
+    let positionNote: String?
     let isExpanded: Bool
     let actions: SessionActions
     var dismiss: (() -> Void)?
@@ -355,6 +363,13 @@ struct WorkspaceSessionRow: View {
                 }
 
                 Spacer()
+
+                if let positionNote {
+                    Text(positionNote)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
 
                 if session.promptTimeline != nil {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")

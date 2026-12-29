@@ -1,7 +1,7 @@
 /// LayoutHistory.swift
 ///
-/// Pure bookkeeping behind Restore Layout: remembers where the user had each
-/// window before a snap or tile moved it. The Accessibility side effects live
+/// Pure bookkeeping behind the Undo button: remembers where the user had each
+/// window before a snap, tile or workspace moved it. The Accessibility side effects live
 /// in AgentPulse/WindowControl.swift.
 
 import CoreGraphics
@@ -10,6 +10,13 @@ import CoreGraphics
 public func framesMatch(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 2) -> Bool {
     abs(a.minX - b.minX) < tolerance && abs(a.minY - b.minY) < tolerance
         && abs(a.width - b.width) < tolerance && abs(a.height - b.height) < tolerance
+}
+
+/// The kind of action that moved a window, named on the Undo button.
+public enum Arrangement: String {
+    case tile = "Tile"
+    case snap = "Snap"
+    case workspace = "Restore"
 }
 
 /// Tracks two frames per window: `original` (the user's own layout) and
@@ -52,6 +59,7 @@ public struct LayoutHistory<Window: Equatable> {
 
     private struct Entry {
         let window: Window
+        let arrangement: Arrangement
         var original: CGRect
         var arranged: CGRect
         /// Moved by an earlier snap/tile, not the latest one.
@@ -81,22 +89,41 @@ public struct LayoutHistory<Window: Equatable> {
 
     public var canRestore: Bool { !entries.isEmpty }
 
+    /// What the next `restore` does, such as "Undo Tile". Nil if nothing.
+    public var restoreTitle: String? {
+        guard let first = entries.first else { return nil }
+        let verb = undoesNext ? "Undo" : "Redo"
+        let isMixed = entries.contains { $0.arrangement != first.arrangement }
+        return "\(verb) \(isMixed ? "Moves" : first.arrangement.rawValue)"
+    }
+
+    /// After a partly failed Restore, finish it rather than reversing it.
+    private var undoesNext: Bool { entries.contains { !$0.showsOriginal } }
+
     /// Records a snap/tile. A window still where the previous action put it
     /// keeps its saved original; any other window's `before` frame is the
     /// user's own placement and becomes its original.
     ///
     /// Windows moved by earlier actions stay restorable, so snapping several
     /// one by one and then restoring brings them all back.
-    public mutating func record(_ moves: [Move]) {
-        guard !moves.isEmpty else { return }
-        let previous = entries.filter { !$0.showsOriginal || $0.interrupted != nil }
+    ///
+    /// Restoring a workspace starts afresh, and so does the first snap/tile
+    /// after it: undoing one must not also undo the other. That holds even if
+    /// every window was already in its saved place (no `moves`). Only windows left
+    /// partway through a move are kept, as their place exists nowhere else.
+    public mutating func record(_ moves: [Move], as arrangement: Arrangement) {
+        guard !moves.isEmpty || arrangement == .workspace else { return }
+        let previous = entries.filter {
+            let startsAfresh = arrangement == .workspace || $0.arrangement == .workspace
+            return $0.interrupted != nil || (!$0.showsOriginal && !startsAfresh)
+        }
 
         let moved = moves.map { move in
             let known = previous.first {
                 $0.window == move.window && $0.isWhereWeLeftIt(move.before)
             }
             return Entry(
-                window: move.window, original: known?.original ?? move.before, arranged: move.after,
+                window: move.window, arrangement: arrangement, original: known?.original ?? move.before, arranged: move.after,
                 interrupted: move.interrupted)
         }
         let older = previous.filter { entry in !moves.contains { $0.window == entry.window } }
@@ -123,8 +150,7 @@ public struct LayoutHistory<Window: Equatable> {
         currentFrame: (Window) -> Lookup,
         setFrame: (Window, CGRect) -> CGRect?
     ) {
-        // After a partly failed Restore, finish it rather than reversing it.
-        let toOriginals = entries.contains { !$0.showsOriginal }
+        let toOriginals = undoesNext
         entries = entries.compactMap { entry in
             if toOriginals, entry.showsOriginal, entry.interrupted == nil { return entry }
             let current: CGRect

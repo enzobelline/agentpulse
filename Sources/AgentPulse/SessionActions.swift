@@ -123,29 +123,27 @@ final class SessionActions {
                 switch result {
                 case .success(let windowId):
                     WindowControl.snapTerminalWindow(withId: windowId, to: position) { failure in
-                        Self.showSnapError(failure.map { "\($0.message)." }
+                        Self.showError("Couldn't Snap Window", failure.map { "\($0.message)." }
                             ?? "The session's Terminal window couldn't be found.")
                     }
                 case .failure(let failure):
-                    Self.showSnapError(failure.isAutomationDenied
-                        ? "AgentPulse isn't allowed to control Terminal. Turn it on in System Settings → Privacy & Security → Automation."
-                        : "Terminal didn't respond.")
+                    Self.showError("Couldn't Snap Window", failure.message)
                 }
             }
         }, onUnavailable: {
-            Self.showSnapError("\(AccessFailure.refused.message).")
+            Self.showError("Couldn't Snap Window", "\(AccessFailure.refused.message).")
         })
     }
 
-    /// The popover closes before a snap runs, so its footer can't show this.
+    /// The popover closes before these actions run, so its footer can't show this.
     /// Runs from the run loop because a modal alert inside a main-queue block
     /// would hold up session updates until it is dismissed.
-    private static func showSnapError(_ message: String) {
+    static func showError(_ title: String, _ message: String) {
         RunLoop.main.perform {
             MainActor.assumeIsolated {
                 NSApp.activate(ignoringOtherApps: true)
                 let alert = NSAlert()
-                alert.messageText = "Couldn't Snap Window"
+                alert.messageText = title
                 alert.informativeText = message
                 alert.alertStyle = .warning
                 alert.addButton(withTitle: "OK")
@@ -184,7 +182,7 @@ final class SessionActions {
         })
     }
 
-    /// Puts the windows touched by the last snap/tile back where they were.
+    /// Puts the windows AgentPulse moved back where they were.
     /// `onFailure` receives a message when some couldn't be moved.
     func restoreWindowLayout(onFailure: @escaping @MainActor (String) -> Void) {
         WindowControl.withAccessibility({
@@ -240,6 +238,16 @@ final class SessionActions {
 
     func resumeSession(directory: String, sessionId: String) {
         launchResumeScript(directory: directory, sessionId: sessionId, extraFlags: "")
+    }
+
+    /// Resumes a session in a new Terminal window and returns its window id.
+    func resumeInNewWindow(directory: String, sessionId: String) async -> Result<CGWindowID?, Osascript.Failure> {
+        guard isValidSessionId(sessionId) else { return .success(nil) }
+        return await withCheckedContinuation { continuation in
+            openTerminal(running: terminalCommand(directory: directory, then: "claude --resume \(sessionId)")) {
+                continuation.resume(returning: $0)
+            }
+        }
     }
 
     func resumeSessionDangerous(directory: String, sessionId: String) {
