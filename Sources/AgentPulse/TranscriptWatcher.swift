@@ -16,6 +16,14 @@ final class TranscriptWatcher {
     private let tailBytes = 65_536
     private let debounceInterval: TimeInterval = 0.25
 
+    /// User window overrides from ~/.claude/agentpulse-config.json, loaded once
+    /// at init (the file is a manual, rarely-edited escape hatch).
+    private let windowOverrides: [String: Int] = {
+        let path = NSString(string: "~/.claude/agentpulse-config.json").expandingTildeInPath
+        guard let data = FileManager.default.contents(atPath: path) else { return [:] }
+        return ModelInfo.windowOverrides(fromConfigData: data)
+    }()
+
     // MARK: - Lifecycle
 
     /// Start/stop watchers to match the store's current session set.
@@ -74,7 +82,7 @@ final class TranscriptWatcher {
 
     private func recompute(sessionId: String, path: String) {
         guard let (tokens, model) = tailParseLatest(path: path) else { return }
-        let window = contextWindow(forModel: model)
+        let window = ModelInfo.contextWindow(forModel: model, overrides: windowOverrides)
         let pct = (Double(tokens) / Double(window)) * 100.0
         let rounded = (pct * 10).rounded() / 10
         store?.updateLiveContextPct(sessionId: sessionId, pct: rounded)
@@ -126,16 +134,11 @@ final class TranscriptWatcher {
         guard let parsed = try? JSONSerialization.jsonObject(with: Data(raw)) as? [String: Any] else { return nil }
         guard (parsed["type"] as? String) == "assistant" else { return nil }
         guard let msg = parsed["message"] as? [String: Any] else { return nil }
-        guard let model = msg["model"] as? String else { return nil }
+        guard let model = msg["model"] as? String, !ModelInfo.isSynthetic(model) else { return nil }
         guard let usage = msg["usage"] as? [String: Any] else { return nil }
         let input = (usage["input_tokens"] as? Int) ?? 0
         let cacheCreate = (usage["cache_creation_input_tokens"] as? Int) ?? 0
         let cacheRead = (usage["cache_read_input_tokens"] as? Int) ?? 0
         return (input + cacheCreate + cacheRead, model)
-    }
-
-    /// Same rule as update_status.py — opus = 1M, everything else = 200k.
-    private func contextWindow(forModel model: String) -> Int {
-        return model.lowercased().contains("opus") ? 1_000_000 : 200_000
     }
 }

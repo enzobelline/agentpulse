@@ -1,6 +1,20 @@
 #!/bin/bash
 set -e
 
+# What System Settings calls the permission to move windows. Keep in step
+# with Sources/AgentPulseLib/PermissionNames.swift.
+window_permission_name() {
+    local major minor
+    IFS=. read -r major minor _ <<< "${1:-$(sw_vers -productVersion)}"
+    if [ "$major" -lt 27 ]; then
+        echo "Accessibility"
+    elif [ "$major" -eq 27 ] && [ "${minor:-0}" -lt 3 ]; then
+        echo "Device Control and Data Access"
+    else
+        echo "System & App Protection Override"
+    fi
+}
+
 echo "=== AgentPulse Installer ==="
 echo
 
@@ -68,7 +82,17 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<INFOPLIST_EOF
 </dict>
 </plist>
 INFOPLIST_EOF
-echo "  ✓ App bundle created."
+# Bind the bundle identifier into an ad-hoc signature. Without a real signing
+# certificate the code hash still changes every build, and macOS ties TCC
+# grants (Accessibility) to that hash — so a rebuilt binary silently loses its
+# grant while the System Settings toggle still shows "on". Reset the stale
+# entry so the next use re-prompts cleanly instead of failing silently.
+codesign --force -s - --identifier com.agentpulse.menubar "$APP_BUNDLE" 2>/dev/null || true
+if tccutil reset Accessibility com.agentpulse.menubar >/dev/null 2>&1; then
+    echo "  ✓ App bundle created (window permission reset — re-allow on next use)."
+else
+    echo "  ✓ App bundle created."
+fi
 
 # ---------- 2. Stop old Python menubar if running ----------
 if [ -f "$OLD_LAUNCH_AGENT" ]; then
@@ -118,6 +142,7 @@ desired = {
     "PostToolUseFailure": f"{script_dir}/run_update_status.sh running",
     "PermissionRequest": f"{script_dir}/run_update_status.sh waiting",
     "Stop": f"{script_dir}/run_update_status.sh done",
+    "SubagentStop":       f"{script_dir}/run_update_status.sh running",
     "SessionEnd": f"{script_dir}/run_update_status.sh closed",
 }
 
@@ -227,9 +252,9 @@ echo
 echo "You should see ○ in your menubar."
 echo
 echo "Permissions (macOS will prompt on first use):"
-echo "  • Accessibility: Required for global keyboard shortcut (Ctrl+Option+A)"
-echo "    System Settings → Privacy & Security → Accessibility → toggle AgentPulse on"
-echo "  • Automation → Terminal: Required for 'Attach to Session' and 'Open New Session'"
+echo "  • $(window_permission_name): Required for snapping/tiling Terminal windows"
+echo "    System Settings → Privacy & Security → $(window_permission_name) → allow AgentPulse"
+echo "  • Automation → Terminal: Required for 'Attach to Session', 'Open New Session' and snapping/tiling"
 echo "    If not prompted, go to: System Settings → Privacy & Security → Automation"
 echo "    and allow AgentPulse to control Terminal.app."
 echo "  • Notifications: Allow when prompted for desktop notification banners."

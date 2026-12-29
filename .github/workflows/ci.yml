@@ -26,6 +26,9 @@ jobs:
       - name: Test
         run: swift test
 
+      - name: Test hook script
+        run: /usr/bin/python3 -m unittest discover Tests
+
   install-smoke-test:
     runs-on: macos-15
     needs: build-and-test

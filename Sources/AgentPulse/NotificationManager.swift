@@ -1,8 +1,13 @@
 import AppKit
+import AgentPulseLib
 
 @MainActor
-final class NotificationManager: NSObject {
+final class NotificationManager {
     static let shared = NotificationManager()
+
+    /// Sent by the short-lived process a clicked banner starts (see
+    /// main.swift) to the running app. `object` is the session key.
+    nonisolated static let attachNotification = Notification.Name("com.agentpulse.menubar.attach")
 
     private let terminalNotifierPath: String? = {
         let paths = [
@@ -12,90 +17,47 @@ final class NotificationManager: NSObject {
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) }
     }()
 
-    private override init() {
-        super.init()
+    /// Sessions as they were when their banner was posted, so a click still
+    /// works after the session has left the list.
+    private var notified: [String: Session] = [:]
+
+    private init() {}
+
+    /// Calls `onClick` with the session whose banner was clicked. The session
+    /// is nil when its banner was posted before the app last started.
+    func setup(onClick: @escaping @MainActor @Sendable (String, Session?) -> Void) {
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.attachNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let key = notification.object as? String else { return }
+            MainActor.assumeIsolated { onClick(key, self?.notified[key]) }
+        }
     }
 
-    func setup() {}
-
-    func postNotification(title: String, body: String, directory: String?, tty: String? = nil, soundEnabled: Bool, soundName: String = "Glass") {
-        if let tn = terminalNotifierPath {
-            postViaTerminalNotifier(tn, title: title, body: body, directory: directory, tty: tty, soundEnabled: soundEnabled, soundName: soundName)
-        } else {
-            postViaOsascript(title: title, body: body, soundEnabled: soundEnabled, soundName: soundName)
+    func postNotification(title: String, body: String, key: String, session: Session, soundEnabled: Bool, soundName: String = "Glass") {
+        let sound = soundEnabled ? soundName : nil
+        guard let terminalNotifierPath else {
+            // Clicks can't be handled here: macOS credits these banners to
+            // Script Editor.
+            Osascript.run(displayNotificationScript, values: [title, body] + (sound.map { [$0] } ?? [])) { _ in }
+            return
         }
+        notified[key] = session
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: terminalNotifierPath)
+        process.arguments = terminalNotifierArguments(
+            title: title,
+            body: body,
+            // Notifications from the same project replace each other
+            group: session.directory,
+            soundName: sound,
+            clickCommand: Bundle.main.executablePath.flatMap { attachCommand(executable: $0, sessionKey: key) }
+        )
+        try? process.run()
     }
 
     /// Play a named system sound without showing a notification banner.
     func playSoundOnly(_ soundName: String = "Glass") {
         NSSound(named: NSSound.Name(soundName))?.play()
-    }
-
-    // MARK: - terminal-notifier (preferred)
-
-    private func postViaTerminalNotifier(_ path: String, title: String, body: String, directory: String?, tty: String?, soundEnabled: Bool, soundName: String) {
-        var args = [
-            "-title", title,
-            "-message", body,
-        ]
-
-        if soundEnabled {
-            args += ["-sound", soundName]
-        }
-
-        // Group by directory so notifications from the same project replace each other
-        if let dir = directory {
-            args += ["-group", dir]
-        }
-
-        // Click notification → attach to session's Terminal tab (or open new if no TTY)
-        if let tty = tty, !tty.isEmpty {
-            // Use a shell script that calls osascript to find the TTY tab
-            let fallbackDir = (directory ?? "~").replacingOccurrences(of: "'", with: "'\\''")
-            let cmd = "/usr/bin/osascript -e 'tell application \"Terminal\"' "
-                + "-e 'set found to false' "
-                + "-e 'repeat with w in windows' "
-                + "-e 'repeat with t in tabs of w' "
-                + "-e 'if tty of t is \"\(tty)\" then' "
-                + "-e 'set selected tab of w to t' "
-                + "-e 'set index of w to 1' "
-                + "-e 'set found to true' "
-                + "-e 'exit repeat' "
-                + "-e 'end if' "
-                + "-e 'end repeat' "
-                + "-e 'if found then exit repeat' "
-                + "-e 'end repeat' "
-                + "-e 'activate' "
-                + "-e 'if not found then do script \"cd \\'\(fallbackDir)\\'\"' "
-                + "-e 'end if' "
-                + "-e 'end tell'"
-            args += ["-execute", cmd]
-        } else if let dir = directory {
-            let escaped = dir.replacingOccurrences(of: "\"", with: "\\\"")
-            let script = "tell application \\\"Terminal\\\" to do script \\\"cd \\\\\\\"\(escaped)\\\\\\\"\\\""
-            args += ["-execute", "/usr/bin/osascript -e \"\(script)\""]
-        }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = args
-        try? process.run()
-    }
-
-    // MARK: - osascript fallback
-
-    private func postViaOsascript(title: String, body: String, soundEnabled: Bool, soundName: String) {
-        let escapedTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
-        let escapedBody = body.replacingOccurrences(of: "\"", with: "\\\"")
-
-        var script = "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""
-        if soundEnabled {
-            script += " sound name \"\(soundName)\""
-        }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
     }
 }

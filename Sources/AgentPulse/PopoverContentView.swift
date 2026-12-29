@@ -17,6 +17,9 @@ struct PopoverContentView: View {
     @State private var tick = 0  // drives live timestamp updates
     @State private var showSavedConfirmation = false
     @State private var editingSessionId: String?
+    @State private var tileSummary: String?
+    @State private var tileSummaryGeneration = 0
+    private let layoutState = WindowLayoutState.shared
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -133,6 +136,9 @@ struct PopoverContentView: View {
                                     actions: actions,
                                     spinnerIdx: spinnerIdx,
                                     isPinned: store.settings.pinnedSessions.contains(key),
+                                    isChampion: store.settings.championSession == key,
+                                    hasOtherChampion: store.settings.championSession != nil
+                                        && store.settings.championSession != key,
                                     tick: tick,
                                     isEditing: editingSessionId == key,
                                     onStartEdit: { editingSessionId = key },
@@ -146,9 +152,9 @@ struct PopoverContentView: View {
                                     onCancelEdit: { editingSessionId = nil },
                                     dismiss: dismiss
                                 )
-                                // Force a fresh view identity when status changes
-                                // so in-place mutations to Session actually re-render.
-                                .id("\(key):\(session.status)")
+                                // Force a fresh view identity when status or champion
+                                // state changes so in-place mutations re-render.
+                                .id("\(key):\(session.status):\(store.settings.championSession == key)")
                                 Divider().padding(.horizontal, 16).opacity(0.5)
                             }
                         }
@@ -163,13 +169,9 @@ struct PopoverContentView: View {
             Divider()
 
             HStack(spacing: 6) {
-                Button("Quit") {
+                FooterButton(title: "Quit") {
                     confirmQuit()
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.caption)
-                .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
 
                 if !sessions.isEmpty {
                     if showSavedConfirmation {
@@ -178,30 +180,48 @@ struct PopoverContentView: View {
                             .foregroundStyle(.green)
                             .transition(.opacity)
                     } else {
-                        Button("Save") {
+                        FooterButton(title: "Save", color: .blue) {
                             WorkspaceManager.shared.save(sessions: sessions)
                             withAnimation { showSavedConfirmation = true }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 withAnimation { showSavedConfirmation = false }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.blue)
-                        .font(.caption)
-                        .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
                         .transition(.opacity)
                     }
 
                     if doneCount > 0 {
-                        Button("Clear Done (\(doneCount))") {
+                        FooterButton(title: "Clear Done (\(doneCount))") {
                             let keys = sessions.filter { $0.value.status == "done" }.map(\.key)
                             store.removeSessions(keys)
                         }
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
                     }
+
+                    if actions.hasTileableSessions {
+                        FooterButton(title: "Tile Windows") {
+                            actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
+                                showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
+                            }
+                        }
+                    }
+
+                }
+
+                // Outside the sessions check: windows stay arranged after
+                // their sessions end, so the way back must stay too.
+                if layoutState.canRestore {
+                    FooterButton(title: "Restore Layout") {
+                        actions.restoreWindowLayout { message in
+                            showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
+                        }
+                    }
+                }
+
+                if let tileSummary {
+                    Text(tileSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
                 }
 
                 Spacer()
@@ -228,12 +248,38 @@ struct PopoverContentView: View {
         }
     }
 
+    // MARK: - Tile feedback
+
+    private func showTileSummary(tiled: Int, skipped: Int, droppedByCap: Int, errorMessage: String?) {
+        let text: String
+        if let errorMessage {
+            text = errorMessage
+        } else if tiled == 0 {
+            text = skipped > 0 ? "No windows on this Space" : "No windows found"
+        } else {
+            var parts = ["Tiled \(tiled)"]
+            if skipped > 0 { parts.append("\(skipped) on other Spaces") }
+            if droppedByCap > 0 { parts.append("\(droppedByCap) beyond cap") }
+            text = parts.joined(separator: " · ")
+        }
+        tileSummaryGeneration += 1
+        let generation = tileSummaryGeneration
+        withAnimation { tileSummary = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            // Only the newest summary's timer may clear the text.
+            if tileSummaryGeneration == generation {
+                withAnimation { tileSummary = nil }
+            }
+        }
+    }
+
     // MARK: - Grouping
 
     private func groupSessions(_ sessions: [String: Session]) -> [(directory: String, items: [(key: String, session: Session)])] {
         let sorted = AgentPulseLib.sortedByPriority(
             sessions.map { $0 },
-            pinnedSessions: store.settings.pinnedSessions
+            pinnedSessions: store.settings.pinnedSessions,
+            championSession: store.settings.championSession
         )
         var groups: [(directory: String, items: [(key: String, session: Session)])] = []
         var groupIndex: [String: Int] = [:]
@@ -248,6 +294,30 @@ struct PopoverContentView: View {
             }
         }
         return groups
+    }
+
+    // MARK: - Footer button
+
+    /// The footer's shared plain-caption button style (hover cursor included),
+    /// so the five footer buttons can't drift apart.
+    private struct FooterButton: View {
+        let title: String
+        var color: Color = .secondary
+        let action: () -> Void
+
+        init(title: String, color: Color = .secondary, action: @escaping () -> Void) {
+            self.title = title
+            self.color = color
+            self.action = action
+        }
+
+        var body: some View {
+            Button(title, action: action)
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(color)
+                .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
+        }
     }
 
     private func confirmClearAll() {
@@ -296,6 +366,8 @@ struct SessionRowView: View {
     let actions: SessionActions
     var spinnerIdx: Int = 0
     var isPinned: Bool = false
+    var isChampion: Bool = false
+    var hasOtherChampion: Bool = false
     var tick: Int = 0  // triggers duration recalculation
     var isEditing: Bool = false
     var onStartEdit: () -> Void = {}
@@ -324,6 +396,12 @@ struct SessionRowView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
+                    if isChampion {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.yellow)
+                            .help("Focused session — ranks above everything in rows and tiling")
+                    }
                     if isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 9))
@@ -420,7 +498,23 @@ struct SessionRowView: View {
                 actions.goToTerminal(key: key)
             }
 
+            // Inline section, not a Menu submenu: SwiftUI submenus inside a
+            // .contextMenu don't reliably expand when hosted in a menubar
+            // popover.
+            Section("Snap Window") {
+                ForEach(SnapPosition.allCases) { position in
+                    Button("Snap \(position.label)") {
+                        dismiss?()
+                        actions.snapTerminal(key: key, position: position)
+                    }
+                }
+            }
+
             Divider()
+
+            Button(focusMenuLabel) {
+                actions.toggleChampion(key: key)
+            }
 
             Button(actions.isPinned(key: key) ? "Unpin" : "Pin") {
                 actions.togglePin(key: key)
@@ -465,6 +559,11 @@ struct SessionRowView: View {
         case "done":    return Constants.iconDone
         default:        return Constants.iconSleeping
         }
+    }
+
+    private var focusMenuLabel: String {
+        if isChampion { return "Clear Focus" }
+        return hasOtherChampion ? "Focus Session (replaces current)" : "Focus Session"
     }
 
     private var statusColor: Color {

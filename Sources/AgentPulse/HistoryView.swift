@@ -269,11 +269,14 @@ struct HistoryRowView: View {
     }
 
     private func shortModelName(_ id: String) -> String {
-        // "claude-opus-4-7" → "Opus 4.7"
+        // "claude-opus-4-7" → "Opus 4.7", "claude-fable-5" → "Fable 5",
+        // "claude-haiku-4-5-20251001" → "Haiku 4.5" (date stamp dropped)
         let parts = id.replacingOccurrences(of: "claude-", with: "").split(separator: "-")
-        guard parts.count >= 3 else { return id }
-        let family = parts[0].prefix(1).uppercased() + parts[0].dropFirst()
-        return "\(family) \(parts[1]).\(parts[2])"
+        guard let first = parts.first, first.first?.isLetter == true else { return id }
+        let family = first.prefix(1).uppercased() + first.dropFirst()
+        let versionParts = parts.dropFirst().prefix { $0.count < 4 && $0.allSatisfy(\.isNumber) }
+        guard !versionParts.isEmpty else { return family }
+        return "\(family) \(versionParts.joined(separator: "."))"
     }
 
     private func historyContextColor(for pct: Double) -> Color {

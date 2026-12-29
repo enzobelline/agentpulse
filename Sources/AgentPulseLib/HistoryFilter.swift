@@ -21,13 +21,22 @@ public func shouldRecordToHistory(
 
 /// Pure array operation: prepend a history entry with dedup and max-entries cap.
 ///
-/// Returns the original array unchanged if the entry's sessionId already exists.
+/// An existing entry for the same session is replaced and moved to the front.
+/// Its cost, model and turn count carry over if the new entry has none, since
+/// only update_status.py computes those. So does a custom name.
 public func applyHistoryEntry(
     _ entry: HistoryEntry,
     to entries: [HistoryEntry],
     maxEntries: Int = 50
 ) -> [HistoryEntry] {
-    // Replace existing entry with updated data (latest wins)
+    var entry = entry
+    if let old = entries.first(where: { $0.sessionId == entry.sessionId }) {
+        entry.displayName = entry.displayName ?? old.displayName
+        entry.finalContextPct = entry.finalContextPct ?? old.finalContextPct
+        entry.finalCost = entry.finalCost ?? old.finalCost
+        entry.model = entry.model ?? old.model
+        entry.turnCount = entry.turnCount ?? old.turnCount
+    }
     var result = [entry] + entries.filter { $0.sessionId != entry.sessionId }
     if result.count > maxEntries {
         result = Array(result.prefix(maxEntries))

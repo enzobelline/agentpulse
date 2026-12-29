@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import AgentPulseLib
 
@@ -9,7 +10,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
     private let worktreeManager = WorktreeManager()
     private var spinnerIdx = 0
     private var popover: NSPopover
-    private var globalHotkeyMonitor: Any?
+    private var globalHotkey: GlobalHotkey?
     private var animationTimer: Timer?
     private let transcriptWatcher = TranscriptWatcher()
 
@@ -55,19 +56,8 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
     // MARK: - Global Hotkey
 
     private func registerGlobalHotkey() {
-        let key = "AXTrustedCheckOptionPrompt" as CFString
-        let trusted = AXIsProcessTrustedWithOptions(
-            [key: true] as CFDictionary
-        )
-        if !trusted { return }
-
-        globalHotkeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let required: NSEvent.ModifierFlags = [.control, .option]
-            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(required),
-                  event.charactersIgnoringModifiers == "a" else { return }
-            MainActor.assumeIsolated {
-                self?.togglePopover(nil)
-            }
+        globalHotkey = GlobalHotkey("a", modifiers: controlKey | optionKey) { [weak self] in
+            self?.togglePopover(nil)
         }
     }
 
@@ -131,7 +121,11 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             return
         }
 
-        let sorted = AgentPulseLib.sortedByPriority(all.map { $0 }, pinnedSessions: store.settings.pinnedSessions)
+        let sorted = AgentPulseLib.sortedByPriority(
+            all.map { $0 },
+            pinnedSessions: store.settings.pinnedSessions,
+            championSession: store.settings.championSession
+        )
         let pinnedSet = Set(store.settings.pinnedSessions)
         let maxVisible = store.settings.maxVisibleSessions
 

@@ -8,7 +8,7 @@ This document covers the internal architecture decisions, data flows, and hard-w
 
 ### How Claude Code hooks work
 
-Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
+Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SubagentStop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
 
 ### The hook chain
 
@@ -143,11 +143,26 @@ The directory drives:
 
 ## AppleScript Usage
 
-AgentPulse uses AppleScript (`NSAppleScript`) in three places:
+AgentPulse uses AppleScript (`NSAppleScript`) in four places:
 
-1. **Attach to session** — iterates Terminal.app windows/tabs, matches TTY, brings window to front
-2. **Open in Terminal** — `do script "cd /path"` opens a new Terminal window
+1. **Attach to session** — iterates Terminal.app windows/tabs, matches TTY, brings window to front, and returns the window's `id` (Terminal's AppleScript window id is its CGWindowID, which the Accessibility layer uses to address that exact window)
+2. **Open in Terminal** — `do script "cd /path"` opens a new Terminal window and returns its window id
 3. **Worktree launch** — `do script "cd /path && claude"` opens Terminal and starts Claude
+4. **Tile window query** — reports every tracked tab's TTY with its window's id and bounds, so the snap/tile feature (WindowControl.swift) can plan a deterministic grid and resolve windows by identity
+
+The snap/tile features additionally require two TCC permissions: **Automation** (Apple Events to Terminal, like the uses above) and **Accessibility** (moving/resizing windows via the AX API). A denied Automation permission is surfaced in the tile summary rather than reported as "no windows". A snap that can't reach its window shows an alert and moves nothing.
+
+System Settings calls the Accessibility permission "Device Control and Data Access" in macOS 27.0 to 27.2 and "System & App Protection Override" from 27.3 (`windowControlPermissionName`). From 27.3 users can choose to be asked every time, so access can be refused partway: `AccessFailure` tells a refusal apart from a closed window, the action stops and says why, and Restore keeps the frames of every window it couldn't move, including one left partway (resized but not yet repositioned).
+
+The global hotkey needs no permission: `GlobalHotkey.swift` registers the one shortcut with Carbon's `RegisterEventHotKey` instead of watching every key press.
+
+### Snap, tile and restore
+
+- **Private API:** `WindowControl.swift` calls `_AXUIElementGetWindow` (HIServices, undocumented) to get an AX window's CGWindowID, the same technique Rectangle uses. When it returns no id, windows are matched by frame instead.
+- **Tile order** (`tileSortKey`): focused session, waiting, finished in the last 30 seconds, older done, running. Pinned breaks ties within a tier.
+- **Tile cap** (`defaultTileLimit`, 4): counts only windows that can be moved. Tabs sharing a window use one slot, and a window on another Space gives its slot to the next in order.
+- **Restore** (`LayoutHistory` in AgentPulseLib): stores two frames per window, the user's own and the arranged one. A window still where the last action put it keeps its saved original; one the user has since moved gets a new original. Windows moved by earlier actions stay in the history too, unless the user has since moved them by hand. Restore switches between the two layouts, and finishes a partly failed Restore before switching back. Frames are read back after every move because Terminal rounds sizes to its character grid. The history is in memory only and is lost when the app quits.
+- **Focus Session** (`champion_session` in settings; "champion" in code): at most one session. It ranks first in the list and when tiling, and ends when cleared, replaced, dismissed, or the session exits.
 
 These are distinct from **terminal-notifier** which handles desktop notifications (banners). terminal-notifier and AppleScript serve completely different purposes:
 - terminal-notifier → push notification banners to Notification Center
@@ -179,11 +194,12 @@ No test artifacts persist on disk. The OS temp directory provides additional cle
 ```
 SessionStart      → "running"     (session appears in menubar)
 UserPromptSubmit  → "running"     (captures user prompt as summary)
-PreToolUse        → "running"     (clears stale "waiting" before tool execution)
+PreToolUse        → "running"     (fires before any permission prompt)
 PostToolUse       → "running"     (captures tool activity)
-PostToolUseFailure→ "running"     (clears "waiting" after tool failure)
+PostToolUseFailure→ "running"     (ends "waiting" if this tool asked)
 PermissionRequest → "waiting"     (notification sent)
 Stop              → "done"        (notification sent, session still alive in terminal)
+SubagentStop      → unchanged     (ends "waiting" if that subagent held the last open prompt)
   ↕ user types another prompt → back to "running"
 SessionEnd       → "closed"      (recorded to history, then removed from active sessions)
 ```
@@ -192,12 +208,22 @@ SessionEnd       → "closed"      (recorded to history, then removed from activ
 
 ### Session history and resume
 
-When a session transitions to "closed", the Swift app:
-1. Checks if the session had a real user prompt (not a placeholder like "Session started")
-2. Records the session to `~/.claude/session-history.json` with `sessionId`, `lastMessage`, directory, etc.
-3. Removes the session from active sessions and releases its symbol
+History lives in `~/.claude/session-history.json`, newest first, up to 50 entries. Sessions without a real prompt are skipped. Two writers share it:
 
-**Important:** The "closed" handler runs unconditionally — it is NOT gated behind the notification/sound settings guard. This ensures history records even when notifications and sound are both disabled.
+- **`update_status.py`, on SessionEnd:** saves the entry, then scans the transcript and adds cost, model, turns and context %. The entry goes first because SessionEnd hooks get about 1.5 seconds in total and a long transcript could use that up.
+- **The Swift app, when the reaper finds a dead process:** covers exits where SessionEnd never fired. It keeps any cost, model and custom name already stored for that session.
+
+`session-shadow.json` is the safety net. The hook keeps a copy of each session there, with its process ID, and removes it only once the history entry is saved. A session can leave the list first (auto-clear, dismissal), so the app checks every 10 seconds for copies whose process has died and records them (`ShadowFile`, `recordLeftovers`). Copies stay while the process is alive, and for 30 days otherwise.
+
+Rules both follow (`HistoryFile` in AgentPulseLib; `load_history` and `save_history` in Python):
+
+1. Hold `session-status.json.lock` for the whole read, change and write. Neither helper is reentrant.
+2. Replace the file in one step, so nobody reads a half-written one.
+3. Copy a damaged file to `session-history.json.damaged-<time>` before replacing it, and keep every entry that still reads.
+4. Leave the file alone if it can't be opened.
+5. If saving fails, keep the session and its shadow copy, so the app can retry.
+
+**Clear** also deletes damaged copies, backfill backups, and shadow copies of sessions that have ended.
 
 Clicking a history entry runs `cd <directory> && claude --resume <sessionId>` in a new Terminal window. The `sessionId` from hooks IS the same UUID used by `claude --resume`.
 
@@ -251,18 +277,22 @@ if tty_path and status != "closed":
 
 ### Dead PID reaper (enhanced)
 
-The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`:
+The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`. A process that started after the session was last seen has reused the ID and counts as dead (`isProcessAlive`):
 
 | Session Status | PID Alive | Action |
 |---|---|---|
 | running/waiting | Dead | Mark as "done" (summary: "Process ended") |
 | done | Dead | **Remove entirely** + release symbol |
-| done | Alive | Keep (process still running or PID recycled) |
+| done | Alive | Keep |
 | any | No PID | Skip |
 
 Previously, "done" sessions with dead PIDs were kept indefinitely, requiring manual dismiss or TTL expiry. Now they auto-vanish.
 
 **Caveat:** `os.getppid()` captures the Claude CLI's PID, but after Claude exits, the parent shell process may keep the same PID alive. In practice, PID recycling and shell exit cause the reaper to eventually clean up, but some sessions may persist slightly longer than expected.
+
+### Auto-clear
+
+`expiredSessionKeys` removes "done" sessions older than the auto-clear TTL (5 minutes by default), even if Claude is still open; the row returns on the next prompt. Pinned, focused and renamed sessions are exempt, because removing the row would discard those choices. The dead PID reaper still removes them when Claude exits. It needs a process ID for that, so sessions without one do expire.
 
 ### Worktree session grouping
 
@@ -291,6 +321,14 @@ The group header shows the parent repo's basename. Worktree sessions display bot
 17. **NSMenuItem with submenu can't fire its own action** — clicking opens the submenu, not the action. History entries must use submenu items for Resume/Delete rather than click-to-resume + hover-for-submenu.
 
 ## Notification Architecture
+
+### Clicking a banner
+
+terminal-notifier runs a shell command when its banner is clicked. That command is `AgentPulse --attach <session key>`: `main.swift` sees the flag, sends the key to the running app as a distributed notification and exits. The app then follows the same path as a click on the session's row, using its existing Automation permission. A session that has since left the list is opened from the copy kept when its banner was posted; that copy is lost when the app restarts. If the session's tab has been closed and Claude has exited, a new window runs `claude --resume` (`reopenCommand`); if Claude still runs somewhere else, the window only goes to the folder, so there are never two copies. Banners from the osascript fallback can't be handled, because macOS credits them to Script Editor.
+
+### Untrusted text
+
+Folder names, prompts and summaries can contain anything. `ShellCommands.swift` builds every command that includes them: `shellQuote` for shells, and `on run argv` values for AppleScript. Never put such text inside a script.
 
 ### Four-state notification model
 
@@ -383,31 +421,22 @@ Split into two steps:
 
 macOS setting must be ON: System Settings -> Desktop & Dock -> Mission Control -> "When switching to an application, switch to a Space with open windows"
 
-## Stuck "Waiting" Status Fix
+## When "Waiting" Ends
 
-### Problem
-
-Menubar showed "waiting" when Claude was actually running normally.
-
-### Root cause
-
-Two missing hooks in the event chain:
+Claude Code fires hooks in this order (observed on 2.1.356):
 
 ```
-PermissionRequest → "waiting"
-[user approves]
-[tool executes — status STUCK on "waiting"]
-PostToolUse → "running"       ← only fires on SUCCESS
-PostToolUseFailure → ???      ← NO HOOK — status stays "waiting"
+PreToolUse → PermissionRequest → [user answers: no hook] → [tool runs] → PostToolUse
 ```
 
-### Fix
+`PreToolUse` fires *before* the prompt, so it can't signal approval. Two mechanisms cover the gap:
 
-Added two hooks:
-- `PreToolUse → running` — fires before every tool, clears stale "waiting"
-- `PostToolUseFailure → running` — fires on tool failure, clears "waiting"
+1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. Background subagents outlive the turn, so their prompts survive a new prompt or a compaction, and also `Stop` if its `background_tasks` still lists them. Everything else is cleared when a turn starts or ends. `SubagentStop` clears that subagent's prompts; it also fires for Claude's internal helpers, even after `Stop`, so it changes nothing else. A call is also cleared by the same agent starting another tool more than 2 seconds later (the earlier call was denied).
+2. **Asking Claude (`PermissionWatch` and `ClaudeStatusPoller`).** While a prompt is outstanding, the app runs `claude agents --json` (about 40 ms) every second, or every 3 seconds once approved. After Claude has reported "waiting", "busy" means approved and "idle" means dismissed. "Busy" is ignored until then, because some hosts may not report prompts.
 
-Shadow file writes skip these high-frequency events (no history data to record).
+If `claude` isn't in a standard install location, or the command fails, the app relies on the hooks alone: an approved tool then shows "waiting" until it finishes.
+
+Shadow file writes skip tool events (no history data to record).
 
 ## Menu Animation While Open
 

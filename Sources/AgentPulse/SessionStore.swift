@@ -22,11 +22,19 @@ final class SessionStore {
     private var dispatchSource: DispatchSourceFileSystemObject?
     private var refreshTimer: Timer?
     private var lastMtime: TimeInterval = 0
+    @ObservationIgnored private var permissionWatch = PermissionWatch()
+    @ObservationIgnored private let claudePoller = ClaudeStatusPoller()
+    @ObservationIgnored private var lastPermissionCheck = Date.distantPast
+    @ObservationIgnored private var lastLeftoverCheck = Date.distantPast
+    @ObservationIgnored private var hasLoaded = false
 
     // MARK: - Load
 
     func loadStatus() {
-        guard FileManager.default.fileExists(atPath: Constants.statusFile) else { return }
+        guard FileManager.default.fileExists(atPath: Constants.statusFile) else {
+            hasLoaded = true
+            return
+        }
         do {
             let data = try Data(contentsOf: URL(fileURLWithPath: Constants.statusFile))
             var decoded = try JSONDecoder().decode(StatusFile.self, from: data)
@@ -48,19 +56,27 @@ final class SessionStore {
                 needsPersist = true
             }
 
-            // Detect status transitions for notifications
-            let oldSessions = sessions
-            for (key, newSession) in decoded.sessions {
-                let oldStatus = oldSessions[key]?.status
-                if oldStatus != newSession.status {
-                    postNotificationIfNeeded(key: key, session: newSession, oldStatus: oldStatus)
-                }
+            // Settings first: they decide whether to notify
+            settings = decoded.settings
+            let transitions = detectStatusTransitions(old: hasLoaded ? sessions : nil, new: decoded.sessions)
+            hasLoaded = true
+            for change in transitions {
+                guard let session = decoded.sessions[change.key] else { continue }
+                postNotificationIfNeeded(key: change.key, session: session, oldStatus: change.oldStatus)
             }
 
             sessions = decoded.sessions
-            settings = decoded.settings
             // Prune pinned entries that reference non-existent sessions
             settings.pinnedSessions.removeAll { !sessions.keys.contains($0) }
+            if let champion = settings.championSession, !sessions.keys.contains(champion) {
+                settings.championSession = nil
+                // Save it too, or resuming the session would focus it again.
+                // Re-read under the lock: the session may be back by now.
+                withFileLock {
+                    var current = readCurrentFile()
+                    if current.clearMissingChampion() { writeFile(current) }
+                }
+            }
 
             if needsPersist {
                 withFileLock {
@@ -88,9 +104,58 @@ final class SessionStore {
         delegate?.sessionStoreDidUpdate()
     }
 
-    /// Remove done sessions that have exceeded the auto-clear TTL.
+    /// While a session awaits permission, ask Claude whether the user has
+    /// answered yet. No hook fires for that.
+    private func checkPendingPermissions() {
+        let checked = permissionWatch.sessionsToCheck(sessions)
+        guard !checked.isEmpty else { return }
+        // Once approved, the only thing left to spot is another queued prompt,
+        // so a long-running tool is checked less often.
+        let anyWaiting = checked.keys.contains { sessions[$0]?.status == "waiting" }
+        guard anyWaiting || Date().timeIntervalSince(lastPermissionCheck) >= 3 else { return }
+        lastPermissionCheck = Date()
+        claudePoller.poll { [weak self] states in
+            guard let self else { return }
+            let changes = self.permissionWatch.changes(sessions: self.sessions, checked: checked, states: states)
+            if !changes.isEmpty { self.applyStatusChanges(changes) }
+        }
+    }
+
+    /// Applies statuses learned from Claude rather than from a hook. Memory is
+    /// updated too, so the reload doesn't alert the user to their own answer.
+    private func applyStatusChanges(_ changes: [String: String]) {
+        let now = Date().timeIntervalSince1970
+        withFileLock {
+            var data = readCurrentFile()
+            var changed = false
+            for (key, status) in changes {
+                // Skip if a hook got there first
+                guard var session = data.sessions[key], session.updatedAt == sessions[key]?.updatedAt else { continue }
+                session.status = status
+                session.updatedAt = now
+                if status == "done" {
+                    session.pendingPermissions = nil
+                    session.openTools = nil
+                }
+                data.sessions[key] = session
+                sessions[key] = session
+                changed = true
+            }
+            if changed { writeFile(data) }
+        }
+        delegate?.sessionStoreDidUpdate()
+    }
+
+    /// Remove done sessions that have exceeded the auto-clear TTL, except
+    /// ones the user pinned, focused or renamed.
     func clearExpiredSessions() {
-        let keys = AgentPulseLib.expiredSessionKeys(sessions, ttlMinutes: settings.autoClearAfterMinutes, now: Date().timeIntervalSince1970)
+        let keys = AgentPulseLib.expiredSessionKeys(
+            sessions,
+            ttlMinutes: settings.autoClearAfterMinutes,
+            now: Date().timeIntervalSince1970,
+            pinnedSessions: settings.pinnedSessions,
+            championSession: settings.championSession
+        )
         guard !keys.isEmpty else { return }
         removeSessions(keys)
     }
@@ -144,6 +209,13 @@ final class SessionStore {
         }
     }
 
+    /// Every 10 seconds, record sessions that ended after leaving the list.
+    private func recordLeftoverSessions() {
+        guard Date().timeIntervalSince(lastLeftoverCheck) >= 10 else { return }
+        lastLeftoverCheck = Date()
+        SessionHistory.shared.recordLeftovers(listed: Set(sessions.keys))
+    }
+
     // MARK: - Save settings (read-then-write, preserving sessions)
 
     func saveSettings() {
@@ -169,12 +241,18 @@ final class SessionStore {
             }
             let keySet = Set(keys)
             data.settings.pinnedSessions.removeAll { keySet.contains($0) }
+            if let champion = data.settings.championSession, keySet.contains(champion) {
+                data.settings.championSession = nil
+            }
             writeFile(data)
         }
         // Update in-memory state
         for key in keys { sessions.removeValue(forKey: key) }
         let keySet = Set(keys)
         settings.pinnedSessions.removeAll { keySet.contains($0) }
+        if let champion = settings.championSession, keySet.contains(champion) {
+            settings.championSession = nil
+        }
     }
 
     func renameSession(_ key: String, displayName: String?) {
@@ -184,6 +262,7 @@ final class SessionStore {
             data.sessions[key]?.displayName = displayName
             writeFile(data)
         }
+        SessionHistory.shared.rename(key, to: displayName)
     }
 
     func togglePin(_ key: String) {
@@ -195,6 +274,17 @@ final class SessionStore {
                 data.settings.pinnedSessions.append(key)
             }
             settings.pinnedSessions = data.settings.pinnedSessions
+            writeFile(data)
+        }
+    }
+
+    /// Sets the champion session. Only one at a time — a new champion
+    /// replaces any previous. Pass `nil` to clear.
+    func setChampion(_ key: String?) {
+        withFileLock {
+            var data = readCurrentFile()
+            data.settings.championSession = key
+            settings.championSession = key
             writeFile(data)
         }
     }
@@ -230,6 +320,8 @@ final class SessionStore {
                 self?.checkForFileChanges()
                 self?.reapStaleSessions()
                 self?.clearExpiredSessions()
+                self?.recordLeftoverSessions()
+                self?.checkPendingPermissions()
                 self?.delegate?.sessionStoreDidUpdate()
             }
         }
@@ -251,7 +343,7 @@ final class SessionStore {
         if session.status == "closed", oldStatus != "closed" {
             // /clear fires SessionEnd+SessionStart without actually exiting.
             // Don't record to history if PID is still alive.
-            let pidAlive = session.pid.map { kill(Int32($0), 0) == 0 } ?? false
+            let pidAlive = session.pid.map { isProcessAlive($0, lastSeen: session.updatedAt) } ?? false
             let existingIds = Set(SessionHistory.shared.load().map(\.sessionId))
             if AgentPulseLib.shouldRecordToHistory(session: session, sessionId: key, existingIds: existingIds, pidAlive: pidAlive) {
                 SessionHistory.shared.addEntry(from: session, key: key)
@@ -272,8 +364,8 @@ final class SessionStore {
                 NotificationManager.shared.postNotification(
                     title: "Claude Waiting: \(projectName)",
                     body: session.summary ?? "Needs your permission",
-                    directory: session.directory,
-                    tty: session.tty,
+                    key: key,
+                    session: session,
                     soundEnabled: wantsSound,
                     soundName: sound
                 )
@@ -286,8 +378,8 @@ final class SessionStore {
                 NotificationManager.shared.postNotification(
                     title: "Claude Done: \(projectName)",
                     body: session.summary ?? "Finished",
-                    directory: session.directory,
-                    tty: session.tty,
+                    key: key,
+                    session: session,
                     soundEnabled: wantsSound,
                     soundName: sound
                 )
@@ -303,13 +395,7 @@ final class SessionStore {
 
     /// Acquire the same lock file used by update_status.py for safe concurrent access.
     private func withFileLock(_ body: () -> Void) {
-        let lockPath = Constants.statusFile + ".lock"
-        let fd = open(lockPath, O_WRONLY | O_CREAT, 0o644)
-        guard fd >= 0 else { body(); return }
-        flock(fd, LOCK_EX)
-        body()
-        flock(fd, LOCK_UN)
-        close(fd)
+        AgentPulseLib.withFileLock(Constants.lockFile, body)
     }
 
     private func checkForFileChanges() {
@@ -320,6 +406,7 @@ final class SessionStore {
             if mtime != lastMtime {
                 lastMtime = mtime
                 loadStatus()
+                checkPendingPermissions()
                 delegate?.sessionStoreDidUpdate()
             }
         } catch {

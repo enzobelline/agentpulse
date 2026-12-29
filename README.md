@@ -54,19 +54,23 @@ Sessions needing attention (waiting/done) float to the top.
 
 ## Features
 
-- **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (requires Accessibility permission)
+- **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (no permission needed)
 - **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces)
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
-- **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus
+- **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)
 - **Project Grouping** — sessions grouped by directory when multiple projects are active
 - **One-Click Worktree** — create a sibling git worktree from any session's submenu
 - **Worktree Lineage** — worktree sessions display as `falcon → myproject`
 - **Pin Sessions** — pin important sessions so they always show
+- **Focus Session** — right-click one session to rank it above everything else in the list and when tiling
+- **Tile Windows** — arrange up to four session windows in a grid, in order of need: focused, waiting, done, then running
+- **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
+- **Restore Layout** — put every snapped or tiled window back where it was; click again to switch back
 - **Session History** — last 50 closed sessions with searchable history and one-click resume
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary
-- **Auto-Clear** — done sessions auto-remove after a configurable TTL
+- **Auto-Clear** — done sessions auto-remove after a configurable TTL; pinned, focused and renamed sessions stay until they exit
 - **Configurable Sounds** — per-event sound picker (hover to preview)
 - **Single Instance** — duplicate processes detected and prevented automatically
 - **Report a Bug** — Settings tab links straight to the GitHub issue tracker
@@ -76,6 +80,21 @@ Sessions needing attention (waiting/done) float to the top.
 Claude Code hooks (configured in `~/.claude/settings.json`) call `update_status.py` on session lifecycle events. All sessions are written to `~/.claude/session-status.json`. AgentPulse watches this file and updates the menubar in real time.
 
 The shell wrapper (`run_update_status.sh`) captures the TTY of the Claude CLI process, enabling click-to-attach — AgentPulse finds the exact Terminal tab by matching TTY devices.
+
+## Configuration (optional)
+
+Context percentages are computed against each model's context window, inferred from the model ID (Claude 4.6+ and the Claude 5 families use the 1M window; older Sonnet/Haiku use 200k). If a new model ships or your account uses a different window, override it in `~/.claude/agentpulse-config.json`:
+
+```json
+{
+  "context_windows": {
+    "claude-fable-5": 1000000,
+    "sonnet": 200000
+  }
+}
+```
+
+Keys are matched as substrings of the model ID (longest match wins), so both exact IDs and family names work. Restart AgentPulse after editing.
 
 ## Troubleshooting
 
@@ -93,8 +112,16 @@ The shell wrapper (`run_update_status.sh`) captures the TTY of the Claude CLI pr
 - System Settings -> Desktop & Dock -> Mission Control -> "When switching to an application, switch to a Space with open windows" must be ON
 
 **Global hotkey not working:**
-- System Settings -> Privacy & Security -> Accessibility -> Toggle AgentPulse on
-- After granting permission, restart AgentPulse for the hotkey to register
+- Another app may already use `Ctrl+Option+A`. Change it there, then restart AgentPulse
+
+**Tile or snap doesn't move windows:**
+- Both need two permissions in System Settings -> Privacy & Security: Automation, and the one for controlling other apps. Its name depends on your macOS version:
+  - macOS 26 and earlier: Accessibility
+  - macOS 27.0 to 27.2: Device Control and Data Access
+  - macOS 27.3 and later: System & App Protection Override
+- From macOS 27.3 you can have macOS ask every time. If you say no partway through, some windows stay where they were; Restore Layout still remembers their places
+- Only windows on the current Space can be tiled; the footer shows how many were skipped
+- Tiling stops at four windows; the footer shows how many were "beyond cap"
 
 **Automation permission not granted:**
 - System Settings -> Privacy & Security -> Automation -> Allow AgentPulse to control Terminal.app

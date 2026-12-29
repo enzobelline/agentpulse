@@ -14,67 +14,184 @@ final class SessionActions {
     // MARK: - Go to Terminal
 
     func goToTerminal(key: String) {
-        let session = store.sessions[key]
+        attachToSession(key: key)
+    }
+
+    /// Opens the session whose banner was clicked. `notified` is the session
+    /// as it was when the banner appeared, used once it has left the list.
+    func openFromNotification(key: String, notified: Session?) {
+        guard let session = store.sessions[key] ?? notified else { return }
+        attach(to: session, key: key)
+    }
+
+    private enum AttachScriptResult {
+        case found(CGWindowID?)
+        case notFound
+    }
+
+    /// Selects and raises the session's Terminal tab if it still exists,
+    /// otherwise opens a new Terminal window that resumes the session, or just
+    /// goes to its directory if Claude is still running somewhere else.
+    /// `handle` receives the resulting window's CGWindowID on the main
+    /// thread (nil when it couldn't be determined), or the failure when no
+    /// window could be raised or opened.
+    private func attachToSession(
+        key: String,
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
+    ) {
+        attach(to: store.sessions[key], key: key, then: handle)
+    }
+
+    private func attach(
+        to session: Session?,
+        key: String,
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
+    ) {
         // Try TTY attach for any status — the AppleScript's "not found" path
-        // gracefully falls back to openTerminalAt if the window actually is gone.
+        // gracefully falls back to openTerminal if the window actually is gone.
         switch resolveAttachAction(session: session, sessionKey: key) {
         case .openTerminal(let dir):
-            openTerminalAt(dir)
+            openTerminal(running: terminalCommand(directory: dir), then: handle)
         case .activateWindow(let tty):
-            let fallbackDir = session?.directory ?? key
-            let script = """
-                tell application "Terminal"
-                    repeat with w in windows
-                        try
-                            repeat with t in tabs of w
-                                if tty of t is "\(tty)" then
-                                    set selected tab of w to t
-                                    set frontmost of w to true
-                                    activate
-                                    return "found"
-                                end if
-                            end repeat
-                        end try
-                    end repeat
-                    return "not found"
-                end tell
-                """
-            // Run off main thread to avoid blocking UI
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                process.arguments = ["-e", script]
-                let pipe = Pipe()
-                process.standardOutput = pipe
-                process.standardError = pipe
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if output != "found" {
-                        DispatchQueue.main.async { self?.openTerminalAt(fallbackDir) }
-                    }
-                } catch {
-                    DispatchQueue.main.async { self?.openTerminalAt(fallbackDir) }
+            runAttachScript(tty: tty) { [weak self] result in
+                switch result {
+                case .found(let windowId):
+                    handle(.success(windowId))
+                case .notFound:
+                    self?.openTerminal(running: reopenCommand(session: session, sessionKey: key), then: handle)
                 }
             }
         }
     }
 
-    private func openTerminalAt(_ path: String) {
-        let escaped = path.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+    /// Runs the AppleScript that selects and raises the Terminal tab for
+    /// `tty`. Reports the raised window's id (Terminal's AppleScript window
+    /// id is its CGWindowID) so callers can address that exact window. The id
+    /// is read first: `w` means "window N", and raising a window renumbers them.
+    private func runAttachScript(tty: String, completion: @escaping @MainActor @Sendable (AttachScriptResult) -> Void) {
         let script = """
             tell application "Terminal"
-                activate
-                do script "cd \\"\(escaped)\\""
+                repeat with w in windows
+                    try
+                        repeat with t in tabs of w
+                            if tty of t is "\(tty)" then
+                                set windowId to id of w
+                                set selected tab of w to t
+                                set frontmost of w to true
+                                activate
+                                return "found:" & windowId
+                            end if
+                        end repeat
+                    end try
+                end repeat
+                return "not found"
             end tell
             """
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        try? process.run()
+        Osascript.run(script) { result in
+            guard case .success(let output) = result else {
+                completion(.notFound)
+                return
+            }
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("found") {
+                completion(.found(trimmed.split(separator: ":").last.flatMap { CGWindowID($0) }))
+            } else {
+                completion(.notFound)
+            }
+        }
+    }
+
+    private func openTerminal(
+        running command: String,
+        then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
+    ) {
+        Osascript.run(openTerminalScript, values: [command]) { result in
+            handle(result.map { CGWindowID($0.trimmingCharacters(in: .whitespacesAndNewlines)) })
+        }
+    }
+
+    // MARK: - Window Snapping (Accessibility API, technique from Rectangle)
+
+    /// Attaches to the session's Terminal tab (or opens a fresh window),
+    /// then moves/resizes that exact window, addressed by its CGWindowID.
+    /// If Accessibility permission is missing, the system prompt is shown
+    /// and the snap runs once granted (bounded — see withAccessibility).
+    /// If the window can't be reached, nothing moves and the user is told why.
+    func snapTerminal(key: String, position: SnapPosition) {
+        WindowControl.withAccessibility({ [weak self] in
+            self?.attachToSession(key: key) { result in
+                switch result {
+                case .success(let windowId):
+                    WindowControl.snapTerminalWindow(withId: windowId, to: position) { failure in
+                        Self.showSnapError(failure.map { "\($0.message)." }
+                            ?? "The session's Terminal window couldn't be found.")
+                    }
+                case .failure(let failure):
+                    Self.showSnapError(failure.isAutomationDenied
+                        ? "AgentPulse isn't allowed to control Terminal. Turn it on in System Settings → Privacy & Security → Automation."
+                        : "Terminal didn't respond.")
+                }
+            }
+        }, onUnavailable: {
+            Self.showSnapError("\(AccessFailure.refused.message).")
+        })
+    }
+
+    /// The popover closes before a snap runs, so its footer can't show this.
+    /// Runs from the run loop because a modal alert inside a main-queue block
+    /// would hold up session updates until it is dismissed.
+    private static func showSnapError(_ message: String) {
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = "Couldn't Snap Window"
+                alert.informativeText = message
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
+        }
+    }
+
+    /// True when at least one tracked session has a window we could tile.
+    var hasTileableSessions: Bool {
+        store.sessions.values.contains { session in
+            session.tty.map { isValidTTY($0) } == true
+        }
+    }
+
+    /// Tiles the windows hosting tracked sessions into a grid, in triage
+    /// order: waiting sessions top-left, then done, then running — the grid
+    /// reads as "what demands me most". Re-clicking Tile re-sorts by the
+    /// current statuses.
+    /// `completion` receives (tiled, skippedByAX, droppedByCap, errorMessage):
+    /// - tiled: windows actually moved
+    /// - skippedByAX: windows seen by Terminal but not vended by AX (other Space)
+    /// - droppedByCap: windows left out because the grid was full
+    /// - errorMessage: non-nil when a permission is missing or Terminal didn't answer
+    func tileSessionWindows(completion: @escaping @MainActor @Sendable (Int, Int, Int, String?) -> Void) {
+        WindowControl.withAccessibility({ [weak self] in
+            guard let self else { return }
+            let ttys = orderedTileTtys(
+                sessions: self.store.sessions.map { $0 },
+                pinnedSessions: self.store.settings.pinnedSessions,
+                championSession: self.store.settings.championSession
+            )
+            WindowControl.tileTerminalWindows(ttys: ttys, completion: completion)
+        }, onUnavailable: {
+            completion(0, 0, 0, AccessFailure.refused.message)
+        })
+    }
+
+    /// Puts the windows touched by the last snap/tile back where they were.
+    /// `onFailure` receives a message when some couldn't be moved.
+    func restoreWindowLayout(onFailure: @escaping @MainActor (String) -> Void) {
+        WindowControl.withAccessibility({
+            if let failure = WindowControl.restoreLastLayout() { onFailure(failure.message) }
+        }, onUnavailable: {
+            onFailure(AccessFailure.refused.message)
+        })
     }
 
     // MARK: - Pin / Unpin
@@ -85,6 +202,19 @@ final class SessionActions {
 
     func isPinned(key: String) -> Bool {
         store.settings.pinnedSessions.contains(key)
+    }
+
+    // MARK: - Champion (Focus Session)
+
+    /// True when `key` is the current champion.
+    func isChampion(key: String) -> Bool {
+        store.settings.championSession == key
+    }
+
+    /// Toggle champion status for `key`: if already champion, clear; else
+    /// become the sole champion (replacing any previous).
+    func toggleChampion(key: String) {
+        store.setChampion(isChampion(key: key) ? nil : key)
     }
 
     // MARK: - Dismiss
@@ -108,35 +238,23 @@ final class SessionActions {
 
     // MARK: - Resume (History)
 
-    private func shellEscape(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-         .replacingOccurrences(of: "\"", with: "\\\"")
-         .replacingOccurrences(of: "$", with: "\\$")
-         .replacingOccurrences(of: "`", with: "\\`")
-    }
-
-    private func isValidSessionId(_ id: String) -> Bool {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return id.unicodeScalars.allSatisfy { allowed.contains($0) }
-    }
-
     func resumeSession(directory: String, sessionId: String) {
-        guard isValidSessionId(sessionId) else { return }
-        let escapedDir = shellEscape(directory)
-        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume.command"
-        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId)\n"
-        do {
-            try script.write(toFile: tmpPath, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmpPath)
-            NSWorkspace.shared.open(URL(fileURLWithPath: tmpPath))
-        } catch {}
+        launchResumeScript(directory: directory, sessionId: sessionId, extraFlags: "")
     }
 
     func resumeSessionDangerous(directory: String, sessionId: String) {
+        launchResumeScript(directory: directory, sessionId: sessionId,
+                           extraFlags: " --dangerously-skip-permissions")
+    }
+
+    private func launchResumeScript(directory: String, sessionId: String, extraFlags: String) {
         guard isValidSessionId(sessionId) else { return }
-        let escapedDir = shellEscape(directory)
-        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume.command"
-        let script = "#!/bin/bash\ncd \"\(escapedDir)\" && claude --resume \(sessionId) --dangerously-skip-permissions\n"
+        // Unique per session — workspace Restore All fires several resumes in
+        // quick succession, and a shared path could be overwritten before
+        // Terminal executes the earlier script.
+        let tmpPath = NSTemporaryDirectory() + "agentpulse-resume-\(sessionId).command"
+        let command = terminalCommand(directory: directory, then: "claude --resume \(sessionId)\(extraFlags)")
+        let script = "#!/bin/bash\n\(command)\n"
         do {
             try script.write(toFile: tmpPath, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmpPath)
@@ -145,8 +263,8 @@ final class SessionActions {
     }
 
     func copyResumeCommand(directory: String, sessionId: String) {
-        let escapedDir = shellEscape(directory)
-        let command = "cd \"\(escapedDir)\" && claude --resume \(sessionId)"
+        guard isValidSessionId(sessionId) else { return }
+        let command = terminalCommand(directory: directory, then: "claude --resume \(sessionId)")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
     }
@@ -154,7 +272,7 @@ final class SessionActions {
     // MARK: - Open New Session
 
     func openNewSession(directory: String) {
-        openTerminalAt(directory)
+        openTerminal(running: terminalCommand(directory: directory))
     }
 
     // MARK: - Worktree

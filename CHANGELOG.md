@@ -4,6 +4,93 @@ All notable changes to AgentPulse are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+- A folder name containing shell syntax, such as `$(command)`, could run that
+  command when AgentPulse opened a Terminal there. Folder names are now always
+  treated as plain text, including in resume commands and new worktrees.
+- Session summaries can no longer run AppleScript through the basic
+  notifications used when `terminal-notifier` isn't installed.
+
+### Fixed
+- Clicking a notification opens the session's Terminal tab. It did nothing
+  before. Requires `terminal-notifier`. If you closed that tab, a new window
+  resumes the session.
+- Notifications whose text starts with `[`, `{` or `-` no longer lose it.
+- If macOS refuses access partway through, Snap, Tile and Restore say so, and
+  Restore no longer forgets where the windows were.
+- Snap shows an alert when AgentPulse isn't allowed to control windows. It did
+  nothing before.
+- Snapping a session whose window can't be found shows an alert instead of
+  moving a different Terminal window.
+- Tile Windows fills its four slots with windows it can move. Tabs sharing a
+  window use one slot, and windows on other Spaces no longer use any.
+- Resuming a session that had ended no longer makes it the Focus Session again.
+- Session history could lose entries, or be replaced by a single one, when
+  sessions closed while the app was saving. A damaged history file is now copied
+  aside instead of overwritten.
+- Closing a session with a long transcript could leave it out of history. The
+  entry is now saved before its cost and model are worked out.
+- Sessions that were compacted and then closed never reached history.
+- Sessions that left the list before Claude exited could be missing from
+  history if the exit hook was interrupted or ran more than a day later.
+- A session that you dismissed, or that auto-clear removed, keeps its name and
+  summary if it carries on, and still reaches history when it closes.
+- Renaming or un-naming a session is no longer undone when it closes.
+- Clear History also deletes backup copies of the history, and the history file
+  stays readable only by you.
+- Starting the app no longer repeats alerts for sessions that had already
+  finished, or alerts when notifications are off.
+- A background subagent's permission prompt stays visible after the main turn
+  ends. Run `./install.sh` (or the app bundle's `configure.sh`) again to add
+  the new `SubagentStop` hook.
+- "Waiting" now ends as soon as you answer a permission prompt, instead of when
+  the approved tool finishes. Dismissing a prompt with Esc no longer leaves the
+  session stuck on "waiting".
+- A session keeps showing "waiting" while a prompt is open, even if other tools
+  or subagents in the same session finish in the meantime.
+- Auto-clear no longer removes pinned or renamed sessions that are still open.
+  Clearing them discarded the pin and the custom name.
+- Context % could display impossible values (>100%) for Claude 5-era sessions:
+  the model-to-window mapping predated the Claude 5 family, and API-generated
+  `<synthetic>` transcript lines were counted as real turns. Windows are now
+  version-aware (Claude 4.6+ and the Fable/Mythos/Opus families → 1M, older
+  Sonnet/Haiku → 200k) and synthetic lines are skipped by both the Python and
+  Swift transcript parsers.
+- Restoring a workspace could overwrite one session's resume script with the
+  next one's before Terminal executed it; each resume now uses its own
+  per-session temp file.
+- History model names like `claude-fable-5` displayed as raw IDs instead of
+  "Fable 5".
+
+### Changed
+- The `Ctrl+Option+A` hotkey no longer needs the Accessibility permission, so
+  AgentPulse doesn't ask for it at launch. Only snapping and tiling do.
+- Messages and the installers use the permission's name in your macOS version:
+  "Device Control and Data Access" in 27.0 to 27.2, and "System & App Protection
+  Override" from 27.3.
+- You now have 60 seconds instead of 30 to grant that permission before a snap,
+  tile or restore is dropped.
+- Refreshed `MODEL_PRICING` against Anthropic's published rates (2026-08-11):
+  Fable/Mythos $10/$50, Opus 4.5+ $5/$25, Sonnet 5 $2/$10, Haiku 4.5 $1/$5 per
+  1M input/output tokens, with legacy tiers for older generations. Cost totals
+  for recent sessions were previously computed at outdated Opus rates.
+
+### Added
+- Snap a session's Terminal window to a half of the screen, maximize it or
+  center it, from the session's right-click menu.
+- Tile Windows arranges up to four session windows in a grid, in order of need:
+  focused, waiting, done, then running.
+- Restore Layout puts every snapped or tiled window back where it was, and
+  switches back when clicked again.
+- Focus Session ranks one session above all others in the list and when tiling.
+- Snapping and tiling need the Accessibility permission (named differently in
+  macOS 27) and Automation access to Terminal.
+- Optional `~/.claude/agentpulse-config.json` for overriding context-window
+  sizes per model (substring-matched, longest key wins), honored by both the
+  hook script and the live transcript watcher. Documented in the README.
+
 ## [0.1.2] — 2026-04-23
 
 ### Added

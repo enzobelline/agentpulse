@@ -2,6 +2,24 @@ import Foundation
 
 // MARK: - JSON Models
 
+/// A tool call tracked by update_status.py to tell which one awaits approval.
+/// Swift only carries these through when it rewrites the status file.
+public struct ToolCall: Codable, Equatable, Sendable {
+    public var id: String
+    public var agent: String
+    public var tool: String
+    public var input: String
+    public var at: TimeInterval
+
+    public init(id: String, agent: String = "", tool: String, input: String = "", at: TimeInterval) {
+        self.id = id
+        self.agent = agent
+        self.tool = tool
+        self.input = input
+        self.at = at
+    }
+}
+
 public struct Session: Codable {
     public var directory: String?
     public var name: String
@@ -19,6 +37,8 @@ public struct Session: Codable {
     public var keywords: [String]?
     public var promptTimeline: [String]?
     public var contextPct: Double?
+    public var openTools: [ToolCall]?
+    public var pendingPermissions: [ToolCall]?
 
     public enum CodingKeys: String, CodingKey {
         case directory
@@ -37,6 +57,8 @@ public struct Session: Codable {
         case keywords
         case promptTimeline = "prompt_timeline"
         case contextPct = "context_pct"
+        case openTools = "open_tools"
+        case pendingPermissions = "pending_permissions"
     }
 
     public init(directory: String? = nil, name: String, status: String, updatedAt: TimeInterval, startedAt: TimeInterval? = nil, summary: String? = nil, sequenceNum: Int? = nil, pid: Int? = nil, symbol: String? = nil, activity: String? = nil, tty: String? = nil, lastMessage: String? = nil, displayName: String? = nil, keywords: [String]? = nil, contextPct: Double? = nil) {
@@ -68,6 +90,10 @@ public struct Settings: Codable {
     public var pinnedSessions: [String]
     public var maxVisibleSessions: Int
     public var autoClearAfterMinutes: Int
+    /// Session key with "focus" priority — beats pinned, waiting, and
+    /// just-finished in both row order and tile layout. Stays set until the
+    /// user clears it (or the session is dismissed).
+    public var championSession: String?
 
     public static let availableSounds = ["Glass", "Purr", "Tink", "Pop", "Bottle", "Ping", "Sosumi"]
 
@@ -80,9 +106,10 @@ public struct Settings: Codable {
         case pinnedSessions = "pinned_sessions"
         case maxVisibleSessions = "max_visible_sessions"
         case autoClearAfterMinutes = "auto_clear_after_minutes"
+        case championSession = "champion_session"
     }
 
-    public init(soundEnabled: Bool = true, notificationsEnabled: Bool = true, waitingSound: String = "Purr", doneSound: String = "Glass", firstRunComplete: Bool = false, pinnedSessions: [String] = [], maxVisibleSessions: Int = 5, autoClearAfterMinutes: Int = 5) {
+    public init(soundEnabled: Bool = true, notificationsEnabled: Bool = true, waitingSound: String = "Purr", doneSound: String = "Glass", firstRunComplete: Bool = false, pinnedSessions: [String] = [], maxVisibleSessions: Int = 5, autoClearAfterMinutes: Int = 5, championSession: String? = nil) {
         self.soundEnabled = soundEnabled
         self.notificationsEnabled = notificationsEnabled
         self.waitingSound = waitingSound
@@ -91,6 +118,7 @@ public struct Settings: Codable {
         self.pinnedSessions = pinnedSessions
         self.maxVisibleSessions = maxVisibleSessions
         self.autoClearAfterMinutes = autoClearAfterMinutes
+        self.championSession = championSession
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,6 +131,7 @@ public struct Settings: Codable {
         pinnedSessions = try container.decodeIfPresent([String].self, forKey: .pinnedSessions) ?? []
         maxVisibleSessions = try container.decodeIfPresent(Int.self, forKey: .maxVisibleSessions) ?? 5
         autoClearAfterMinutes = try container.decodeIfPresent(Int.self, forKey: .autoClearAfterMinutes) ?? 5
+        championSession = try container.decodeIfPresent(String.self, forKey: .championSession)
     }
 }
 
@@ -144,6 +173,13 @@ public struct StatusFile: Codable {
         sessions = try container.decodeIfPresent([String: Session].self, forKey: .sessions) ?? [:]
         settings = try container.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
         symbolPool = try container.decodeIfPresent(SymbolPool.self, forKey: .symbolPool) ?? SymbolPool()
+    }
+
+    /// Ends the focus if its session is gone. Returns true if it changed.
+    public mutating func clearMissingChampion() -> Bool {
+        guard let champion = settings.championSession, sessions[champion] == nil else { return false }
+        settings.championSession = nil
+        return true
     }
 }
 
