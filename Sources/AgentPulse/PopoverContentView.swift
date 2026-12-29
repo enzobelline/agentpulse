@@ -80,7 +80,7 @@ struct PopoverContentView: View {
 
     private func tabLabel(_ tab: PopoverTab) -> String {
         switch tab {
-        case .active: return "Current (\(store.sessions.count))"
+        case .active: return "Current (\(store.rows.count))"
         case .workspaces: return "Workspaces"
         case .history: return "History"
         case .settings: return "Settings"
@@ -95,12 +95,14 @@ struct PopoverContentView: View {
         // this, @Observable can trigger partial re-renders that leave the
         // footer counting one version while rows render another.
         let sessions = store.sessions
-        let grouped = groupSessions(sessions)
-        let counts = countStatuses(sessions)
-        let doneCount = counts.done
+        let rows = store.rows
+        let grouped = groupSessions(rows)
+        let counts = countStatuses(rows)
+        // Kept T3 threads stay until they are settled in T3
+        let clearable = rows.filter { $0.value.status == "done" && !isKeptThread($0.key) }.map(\.key)
 
         return VStack(alignment: .leading, spacing: 0) {
-            if sessions.isEmpty {
+            if rows.isEmpty {
                 VStack(spacing: 8) {
                     Spacer()
                     Text("○")
@@ -142,6 +144,7 @@ struct PopoverContentView: View {
                                     hasOtherChampion: store.settings.championSession != nil
                                         && store.settings.championSession != key,
                                     tick: tick,
+                                    problem: isKeptThread(key) ? session.t3Thread.flatMap(store.t3Threads.problem) : nil,
                                     isEditing: editingSessionId == key,
                                     onStartEdit: { editingSessionId = key },
                                     onCommitEdit: { newName in
@@ -194,10 +197,9 @@ struct PopoverContentView: View {
                         .transition(.opacity)
                     }
 
-                    if doneCount > 0 {
-                        FooterButton(title: "Clear Done (\(doneCount))") {
-                            let keys = sessions.filter { $0.value.status == "done" }.map(\.key)
-                            store.removeSessions(keys)
+                    if !clearable.isEmpty {
+                        FooterButton(title: "Clear Done (\(clearable.count))") {
+                            store.removeSessions(clearable)
                         }
                     }
 
@@ -291,7 +293,9 @@ struct PopoverContentView: View {
         var groupIndex: [String: Int] = [:]
         for (key, session) in sorted {
             let dir = session.directory ?? session.name
-            let gk = AgentPulseLib.groupKey(forDirectory: dir)
+            // T3's worktrees go under their project, where the kept row will be
+            let gk = AgentPulseLib.groupKey(
+                forDirectory: session.t3Thread == nil ? dir : store.t3Threads.repository(of: dir))
             if let idx = groupIndex[gk] {
                 groups[idx].items.append((key: key, session: session))
             } else {
@@ -375,6 +379,7 @@ struct SessionRowView: View {
     var isChampion: Bool = false
     var hasOtherChampion: Bool = false
     var tick: Int = 0  // triggers duration recalculation
+    var problem: String?  // why a kept T3 row may be out of date
     var isEditing: Bool = false
     var onStartEdit: () -> Void = {}
     var onCommitEdit: (String) -> Void = { _ in }
@@ -455,6 +460,12 @@ struct SessionRowView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    if let problem {
+                        Text("— \(problem)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                    }
+
                     if let activity = AgentPulseLib.displayActivity(for: session),
                        session.status == "running" {
                         Text("— \(activity)")
@@ -493,7 +504,7 @@ struct SessionRowView: View {
                 NSCursor.arrow.set()
             }
         }
-        .opacity(session.status == "done" ? 0.6 : 1.0)
+        .opacity(session.status == "done" || session.status == outOfDateStatus ? 0.6 : 1.0)
         .onTapGesture {
             dismiss?()
             actions.openSession(key: key)
@@ -504,59 +515,70 @@ struct SessionRowView: View {
                 actions.openSession(key: key)
             }
 
-            // Inline section, not a Menu submenu: SwiftUI submenus inside a
-            // .contextMenu don't reliably expand when hosted in a menubar
-            // popover.
-            if session.t3Thread == nil {
-                Section("Snap Window") {
-                    ForEach(SnapPosition.allCases) { position in
-                        Button("Snap \(position.label)") {
-                            dismiss?()
-                            actions.snapTerminal(key: key, position: position)
-                        }
+            if isKeptThread(key) {
+                Button("Copy Path") {
+                    actions.copyPath(key: key)
+                }
+            } else {
+                sessionMenu
+            }
+        }
+    }
+
+    /// The menu of a session whose Claude is running.
+    @ViewBuilder private var sessionMenu: some View {
+        // Inline section, not a Menu submenu: SwiftUI submenus inside a
+        // .contextMenu don't reliably expand when hosted in a menubar
+        // popover.
+        if session.t3Thread == nil {
+            Section("Snap Window") {
+                ForEach(SnapPosition.allCases) { position in
+                    Button("Snap \(position.label)") {
+                        dismiss?()
+                        actions.snapTerminal(key: key, position: position)
                     }
                 }
             }
+        }
 
-            Divider()
+        Divider()
 
-            Button(focusMenuLabel) {
-                actions.toggleChampion(key: key)
-            }
+        Button(focusMenuLabel) {
+            actions.toggleChampion(key: key)
+        }
 
-            Button(actions.isPinned(key: key) ? "Unpin" : "Pin") {
-                actions.togglePin(key: key)
-            }
+        Button(actions.isPinned(key: key) ? "Unpin" : "Pin") {
+            actions.togglePin(key: key)
+        }
 
-            Button("Rename") {
-                onStartEdit()
-            }
+        Button("Rename") {
+            onStartEdit()
+        }
 
-            Divider()
+        Divider()
 
-            Button("Open New Session") {
-                actions.openNewSession(directory: session.directory ?? session.name)
-            }
+        Button("Open New Session") {
+            actions.openNewSession(directory: session.directory ?? session.name)
+        }
 
-            Button("Create New Worktree") {
-                actions.createWorktree(directory: session.directory ?? session.name)
-            }
+        Button("Create New Worktree") {
+            actions.createWorktree(directory: session.directory ?? session.name)
+        }
 
-            Divider()
+        Divider()
 
-            Button("Copy Session ID") {
-                actions.copySessionId(key: key)
-            }
+        Button("Copy Session ID") {
+            actions.copySessionId(key: key)
+        }
 
-            Button("Copy Path") {
-                actions.copyPath(key: key)
-            }
+        Button("Copy Path") {
+            actions.copyPath(key: key)
+        }
 
-            Divider()
+        Divider()
 
-            Button("Dismiss") {
-                actions.dismissSession(key: key)
-            }
+        Button("Dismiss") {
+            actions.dismissSession(key: key)
         }
     }
 

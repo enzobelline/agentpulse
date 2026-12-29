@@ -57,7 +57,7 @@ final class SessionActions {
         key: String,
         then handle: @escaping @MainActor @Sendable (Result<CGWindowID?, Osascript.Failure>) -> Void = { _ in }
     ) {
-        attach(to: store.sessions[key], key: key, then: handle)
+        attach(to: store.rows[key], key: key, then: handle)
     }
 
     private func attach(
@@ -249,7 +249,8 @@ final class SessionActions {
     }
 
     func copyPath(key: String) {
-        let path = store.sessions[key]?.directory ?? store.sessions[key]?.name ?? key
+        let session = store.rows[key]
+        let path = session?.directory ?? session?.name ?? key
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(path, forType: .string)
     }

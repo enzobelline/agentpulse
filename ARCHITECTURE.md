@@ -148,6 +148,14 @@ The directory drives:
 
 The mark is copied to the shadow file, history and saved workspaces, because T3 stops Claude while a thread is idle. A marked session is never resumed in Terminal: that would make a second copy. Clicking it opens `t3code://threads/<environment>/<thread>` (`t3ThreadLink`), with the environment ID read from `~/.t3/userdata/environment-id`. If that fails, an alert says so.
 
+**Kept rows.** T3 ends an idle thread's Claude, and the reaper then removes the session. `T3ThreadStore` asks `t3 thread list --json` and `rowsWithT3Threads` adds a row for each unsettled thread without a session. `SessionStore.rows` is what the list shows; `sessions` is what can be acted on.
+
+- Kept rows never enter `session-status.json`, so they can't add history entries or alerts. They are cached in `agentpulse-t3-threads.json`.
+- "Needs you" is `waitingForInput`. During an approval prompt `status` stays "running", and it is "waiting" while T3 only watches a pull request.
+- A row goes when T3 reports its thread as settled or stops listing it. If T3 is closed or its answer can't be read, rows stay without a status.
+- T3 can't list projects, so AgentPulse asks about folders where it has seen a T3 session, then remembers the project ID. The command runs from `/`, and every answer's project ID is checked: T3 treats an unknown ID as a path, which can match the project in the current folder.
+- Each call costs about 0.5 s of CPU. It runs when the popover opens, 2 seconds after a T3 session changes, and every 30 seconds.
+
 ## AppleScript Usage
 
 AgentPulse uses AppleScript (`NSAppleScript`) in four places:
@@ -292,7 +300,7 @@ The Swift app's reaper runs every 1 second and checks `kill(pid, 0)`. A process 
 | Session Status | PID Alive | Action |
 |---|---|---|
 | running/waiting | Dead | Mark as "done" (summary: "Process ended") |
-| done | Dead | **Remove entirely** + release symbol |
+| done | Dead | **Remove entirely** + release symbol (a T3 thread gets a kept row) |
 | done | Alive | Keep |
 | any | No PID | Skip |
 

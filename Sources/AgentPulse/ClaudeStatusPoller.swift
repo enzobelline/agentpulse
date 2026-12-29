@@ -55,22 +55,7 @@ final class ClaudeStatusPoller {
     }
 
     nonisolated private static func run(_ claude: String) -> Data? {
-        // Apps started by launchd don't get the user's shell PATH.
-        let path = (binDirs + ["/usr/bin", "/bin"]).joined(separator: ":")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: claude)
-        process.arguments = ["agents", "--json"]
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 }
-        let stdout = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let timeout = DispatchWorkItem { process.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        timeout.cancel()
-        return process.terminationStatus == 0 ? data : nil
+        let result = CommandRunner.run(claude, ["agents", "--json"], path: binDirs)
+        return result?.status == 0 ? result?.output : nil
     }
 }
