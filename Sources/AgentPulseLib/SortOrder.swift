@@ -7,6 +7,8 @@ import Foundation
 ///   1. Pinned (unless it's the champion, already in tier 0).
 ///   2. Needs-attention: `status == "waiting" || "done"`.
 ///   3. Running.
+///   4. T3 threads whose Claude has stopped, latest first, unless they need
+///      the user. They can stay for days, so they mustn't climb.
 ///
 /// The second component is a timestamp tiebreaker: needs-attention tiers
 /// sort by `updatedAt` (oldest first — longest unanswered climbs); running
@@ -17,6 +19,7 @@ public func sessionSortKey(
     pinnedSessions: [String],
     championSession: String? = nil
 ) -> (Int, TimeInterval) {
+    if isKeptThread(key), s.status == "done" || s.status == outOfDateStatus { return (4, -s.updatedAt) }
     let isChampion = championSession == key
     let isPinned = pinnedSessions.contains(key)
     let needsAttention = s.status == "waiting" || s.status == "done"

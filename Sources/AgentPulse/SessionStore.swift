@@ -16,6 +16,11 @@ protocol SessionStoreDelegate: AnyObject {
 final class SessionStore {
     private(set) var sessions: [String: Session] = [:]
     var settings = Settings()
+    let t3Threads = T3ThreadStore()
+
+    /// What the list shows: the sessions, plus T3 threads whose Claude has
+    /// been stopped. Anything that acts on a session uses `sessions` instead.
+    var rows: [String: Session] { t3Threads.rows(with: sessions) }
 
     weak var delegate: SessionStoreDelegate?
 
@@ -209,6 +214,8 @@ final class SessionStore {
         }
     }
 
+    private func checkT3Threads() { t3Threads.tick(sessions: sessions) }
+
     /// Every 10 seconds, record sessions that ended after leaving the list.
     private func recordLeftoverSessions() {
         guard Date().timeIntervalSince(lastLeftoverCheck) >= 10 else { return }
@@ -322,6 +329,7 @@ final class SessionStore {
                 self?.clearExpiredSessions()
                 self?.recordLeftoverSessions()
                 self?.checkPendingPermissions()
+                self?.checkT3Threads()
                 self?.delegate?.sessionStoreDidUpdate()
             }
         }

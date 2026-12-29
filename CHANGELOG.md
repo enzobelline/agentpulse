@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   notifications used when `terminal-notifier` isn't installed.
 
 ### Fixed
+- T3 threads stay in the list until you settle them in T3. They used to
+  disappear when T3 stopped an idle thread. A project's threads appear once
+  AgentPulse has seen one of them run. Threads in T3's own worktrees are now
+  grouped under their project.
 - Clicking a T3 thread, or its notification, opens that thread in T3. It used
   to open an unrelated Terminal window. T3 threads show "Open in T3" instead of
   the Terminal and snap actions, and in History and Workspaces instead of the

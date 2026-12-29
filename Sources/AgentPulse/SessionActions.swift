@@ -15,6 +15,8 @@ final class SessionActions {
 
     /// Goes to the session's Terminal tab, or its thread in T3.
     func openSession(key: String) {
+        // The row may have gone while its menu was open
+        if let thread = keptThreadId(key) { return openT3Thread(thread) }
         attachToSession(key: key)
     }
 
@@ -249,7 +251,8 @@ final class SessionActions {
     }
 
     func copyPath(key: String) {
-        let path = store.sessions[key]?.directory ?? store.sessions[key]?.name ?? key
+        let session = store.rows[key]
+        let path = session?.directory ?? session?.name ?? key
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(path, forType: .string)
     }

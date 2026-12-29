@@ -56,6 +56,7 @@ Sessions needing attention (waiting/done) float to the top.
 
 - **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (no permission needed)
 - **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces), or its thread in T3
+- **T3 Threads** — T3 threads stay in the list next to your Terminal sessions until you settle them in T3
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
 - **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)
