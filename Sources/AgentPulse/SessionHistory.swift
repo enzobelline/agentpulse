@@ -28,7 +28,8 @@ final class SessionHistory {
             lastMessage: session.lastMessage,
             displayName: session.displayName,
             keywords: session.keywords,
-            promptTimeline: session.promptTimeline
+            promptTimeline: session.promptTimeline,
+            t3Thread: session.t3Thread
         )
         if file.add(entry) { shadow.removeEnded([key]) }
     }

@@ -17,6 +17,7 @@ struct ShadowFileTests {
         let entry: [String: Any] = [
             "directory": "/p", "name": "p", "summary": "Fix parser", "symbol": "◆", "started_at": 1.5,
             "display_name": "Mine", "prompt_timeline": ["Fix parser"], "_updated": Self.now, "extra": "kept",
+            "t3_thread": "t",
         ]
         let entries = [
             "live": entry.merging(["pid": Int(getpid())]) { $1 },
@@ -38,6 +39,7 @@ struct ShadowFileTests {
             #expect(Array(ended.keys) == ["dead"])
             let session = try #require(ended["dead"])
             #expect(session.summary == "Fix parser")
+            #expect(session.t3Thread == "t")
             #expect(session.displayName == "Mine")
             #expect(session.startedAt == 1.5)
             #expect(session.promptTimeline == ["Fix parser"])

@@ -55,7 +55,7 @@ Sessions needing attention (waiting/done) float to the top.
 ## Features
 
 - **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (no permission needed)
-- **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces)
+- **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces), or its thread in T3
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
 - **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)
@@ -68,7 +68,7 @@ Sessions needing attention (waiting/done) float to the top.
 - **Snap Window** — right-click a session to move its Terminal window to a half of the screen, maximize it, or center it
 - **Undo Tile / Undo Snap** — put every window AgentPulse moved back where it was; click again to redo. After Restore All it reads "Undo Restore" and undoes only that
 - **Workspaces** — Save remembers your open sessions and where their Terminal windows are; Restore All in the Workspaces tab resumes the ones that ended and puts every window back. T3 threads aren't reopened; continue them in T3
-- **Session History** — last 50 closed sessions with searchable history and one-click resume
+- **Session History** — last 50 closed sessions with searchable history and one-click resume; T3 threads open in T3
 - **Auto-Keywords** — extracts file names, tools, and prompt keywords for history search
 - **Prompt Capture** — shows your actual prompt text as the session summary
 - **Auto-Clear** — done sessions auto-remove after a configurable TTL; pinned, focused and renamed sessions stay until they exit

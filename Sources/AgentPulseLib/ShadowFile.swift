@@ -73,6 +73,7 @@ public struct ShadowFile: Sendable {
             keywords: entry["keywords"] as? [String]
         )
         session.promptTimeline = entry["prompt_timeline"] as? [String]
+        session.t3Thread = entry["t3_thread"] as? String
         return session
     }
 

@@ -14,6 +14,12 @@ enum Constants {
         return "\(home)/.claude"
     }()
 
+    /// Written by T3; its thread links need it.
+    static let t3EnvironmentFile: String = {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return "\(home)/.t3/userdata/environment-id"
+    }()
+
     static let spinnerFrames: [String] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     static let iconWaiting  = "⏸"
     static let iconDone     = "✓"

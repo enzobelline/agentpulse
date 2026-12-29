@@ -496,22 +496,24 @@ struct SessionRowView: View {
         .opacity(session.status == "done" ? 0.6 : 1.0)
         .onTapGesture {
             dismiss?()
-            actions.goToTerminal(key: key)
+            actions.openSession(key: key)
         }
         .contextMenu {
-            Button("Go to Terminal") {
+            Button(session.t3Thread == nil ? "Go to Terminal" : "Open in T3") {
                 dismiss?()
-                actions.goToTerminal(key: key)
+                actions.openSession(key: key)
             }
 
             // Inline section, not a Menu submenu: SwiftUI submenus inside a
             // .contextMenu don't reliably expand when hosted in a menubar
             // popover.
-            Section("Snap Window") {
-                ForEach(SnapPosition.allCases) { position in
-                    Button("Snap \(position.label)") {
-                        dismiss?()
-                        actions.snapTerminal(key: key, position: position)
+            if session.t3Thread == nil {
+                Section("Snap Window") {
+                    ForEach(SnapPosition.allCases) { position in
+                        Button("Snap \(position.label)") {
+                            dismiss?()
+                            actions.snapTerminal(key: key, position: position)
+                        }
                     }
                 }
             }

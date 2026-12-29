@@ -59,10 +59,11 @@ public func isValidSessionId(_ id: String) -> Bool {
 
 /// What to run in a new window when a session's Terminal tab is gone: pick
 /// the session up again if Claude has exited, otherwise only go to its
-/// folder. Resuming one that still runs elsewhere would make a second copy.
+/// folder. Resuming one that still runs elsewhere would make a second copy,
+/// and so would resuming a T3 thread, which T3 continues itself.
 public func reopenCommand(session: Session?, sessionKey: String) -> String {
     let directory = session?.directory ?? sessionKey
-    guard let session, session.directory != nil, isValidSessionId(sessionKey),
+    guard let session, session.t3Thread == nil, session.directory != nil, isValidSessionId(sessionKey),
           let pid = session.pid, !isProcessAlive(pid, lastSeen: session.updatedAt) else {
         return terminalCommand(directory: directory)
     }

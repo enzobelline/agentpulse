@@ -160,7 +160,11 @@ struct HistoryRowView: View {
             .onHover { isHovered = $0 }
             .onTapGesture(count: 2) {
                 dismiss?()
-                actions.resumeSession(directory: entry.directory, sessionId: entry.sessionId)
+                if let thread = entry.t3Thread {
+                    actions.openT3Thread(thread)
+                } else {
+                    actions.resumeSession(directory: entry.directory, sessionId: entry.sessionId)
+                }
             }
             .onTapGesture { onToggle() }
 
@@ -207,15 +211,22 @@ struct HistoryRowView: View {
             }
         }
         .contextMenu {
-            Button("Resume Session") {
-                actions.resumeSession(directory: entry.directory, sessionId: entry.sessionId)
-            }
-            Button("Resume (Skip Perms)") {
-                actions.resumeSessionDangerous(directory: entry.directory, sessionId: entry.sessionId)
-            }
-            Divider()
-            Button("Copy Resume Command") {
-                actions.copyResumeCommand(directory: entry.directory, sessionId: entry.sessionId)
+            if let thread = entry.t3Thread {
+                Button("Open in T3") {
+                    dismiss?()
+                    actions.openT3Thread(thread)
+                }
+            } else {
+                Button("Resume Session") {
+                    actions.resumeSession(directory: entry.directory, sessionId: entry.sessionId)
+                }
+                Button("Resume (Skip Perms)") {
+                    actions.resumeSessionDangerous(directory: entry.directory, sessionId: entry.sessionId)
+                }
+                Divider()
+                Button("Copy Resume Command") {
+                    actions.copyResumeCommand(directory: entry.directory, sessionId: entry.sessionId)
+                }
             }
             if let kw = entry.keywords, !kw.isEmpty {
                 Button("Copy Keywords") {

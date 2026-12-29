@@ -8,16 +8,20 @@ public enum AttachAction: Equatable {
     case activateWindow(tty: String)
     /// No TTY available — open a new Terminal window cd'd to the session's directory.
     case openTerminal(directory: String)
+    /// Runs inside T3 — open its thread there.
+    case openT3Thread(id: String)
 }
 
 /// Determines how to attach to a clicked session.
 ///
 /// Edge cases handled:
+/// - Session belongs to a T3 thread → open the thread, never Terminal
 /// - Session not found (reaped/expired) → open terminal at fallback directory
 /// - Session exists but TTY is nil or empty → open terminal at session directory
 /// - Session exists with valid TTY → activate the Terminal window matching that TTY
 /// - TTY is a known-bad value from hook failures ("??", "/dev/??") → treated as missing
 public func resolveAttachAction(session: Session?, sessionKey: String) -> AttachAction {
+    if let thread = session?.t3Thread { return .openT3Thread(id: thread) }
     let dir = session?.directory ?? sessionKey
 
     guard let tty = session?.tty?.trimmingCharacters(in: .whitespaces),
