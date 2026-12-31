@@ -25,6 +25,7 @@ if [ -f "$HOME/.claude/session-status.json" ]; then
     echo "✓ Removed status file."
 fi
 
+rm -f "$HOME/.claude/session-status.json.backup"
 rm -f "$HOME/.claude/agentpulse-t3-threads.json"
 
 # ---------- 3. Clean hooks from settings.json ----------

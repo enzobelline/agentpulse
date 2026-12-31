@@ -2,6 +2,7 @@
 """Hook helper - updates session status in ~/.claude/session-status.json."""
 
 import fcntl
+import filecmp
 import glob
 import hashlib
 import json
@@ -30,12 +31,48 @@ DEFAULT_SYMBOLS = [
 ]
 
 
+# In JSON text: half an emoji as an escape, with the second half if it follows.
+# Matches nothing else, because tool results can hold megabytes of escapes.
+_SURROGATE = re.compile(r"(?<!\\)(\\+)(u[dD][89a-fA-F][0-9a-fA-F]{2})(\\u[dD][c-fC-F][0-9a-fA-F]{2})?")
+
+
+def _repair_match(match):
+    slashes, first, second = match.groups()
+    if len(slashes) % 2 == 0:  # escaped backslashes, then plain text
+        return slashes + first + (r"\ufffd" if second else "")
+    if first[2] in "89abAB" and second:
+        return match.group()  # a whole emoji
+    return slashes + "ufffd" + (r"\ufffd" if second else "")
+
+
+def repair_json(text):
+    """Replace half an emoji (a lone surrogate) in JSON text with U+FFFD.
+
+    Text cut mid-emoji leaves one. Python accepts it, but Swift rejects the
+    whole file. repairedJSON in AgentPulseLib does the same.
+    """
+    return _SURROGATE.sub(_repair_match, text)
+
+
+def parse_json(raw):
+    """Parse JSON bytes, repairing broken text. Raises ValueError if damaged."""
+    try:
+        return json.loads(repair_json(raw.decode("utf-8-sig", "replace")))
+    except RecursionError:
+        raise ValueError("nested too deep")
+
+
+def clean_text(text):
+    """Text that Swift can read. Whole emoji are unchanged."""
+    return json.loads(repair_json(json.dumps(text)))
+
+
 def read_stdin_json():
     """Read the JSON payload Claude Code passes via stdin to hooks."""
     try:
         if not sys.stdin.isatty():
-            return json.load(sys.stdin)
-    except (json.JSONDecodeError, IOError):
+            return parse_json(sys.stdin.buffer.read())
+    except (ValueError, OSError):
         pass
     return {}
 
@@ -109,28 +146,105 @@ def release_symbol(data, session_key):
         pool["available"].append(sym)
 
 
-def _load_shadow():
-    """Load the shadow file. Returns dict of session_key → fields."""
-    if os.path.exists(SHADOW_FILE):
+MAX_DAMAGED_COPIES = 3
+
+
+def set_aside(path):
+    """Copy a damaged file to `<path>.damaged-<time>` before it is replaced.
+
+    Skips an identical copy and keeps only the newest few. Raises OSError if it
+    can't be copied, so callers don't overwrite it.
+    """
+    prefix = path + ".damaged-"
+
+    def age(copy):
+        return [int(n) if n.isdigit() else 0 for n in copy[len(prefix):].split("-")]
+
+    copies = sorted((c for c in glob.glob(glob.escape(prefix) + "*")), key=age)
+    if not any(filecmp.cmp(path, c, shallow=False) for c in copies):
+        copy = first = f"{prefix}{int(time.time())}"
+        n = 1
+        while os.path.exists(copy):
+            copy = f"{first}-{n}"
+            n += 1
         try:
-            with open(SHADOW_FILE, "r") as f:
-                return json.load(f)
-        except (json.JSONDecodeError, IOError):
-            pass
-    return {}
+            shutil.copy2(path, copy)
+        except OSError:
+            if os.path.exists(copy):  # a partial copy, if the disk is full
+                os.remove(copy)
+            raise
+        for old in (copies + [copy])[:-MAX_DAMAGED_COPIES]:
+            os.remove(old)
 
 
-def _write_private(path, data, indent):
-    """Replace a JSON file in one step, readable only by the user."""
+def _read_shadow():
+    """Read the shadow file. Returns (session_key → fields, whether damaged).
+
+    Raises OSError if it exists but can't be opened.
+    """
+    try:
+        with open(SHADOW_FILE, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return {}, False
+    try:
+        items = parse_json(raw)
+    except ValueError:
+        return {}, True
+    if not isinstance(items, dict):
+        return {}, True
+    entries = {k: v for k, v in items.items() if isinstance(v, dict)}
+    return entries, len(entries) != len(items)
+
+
+def _load_shadow():
+    """What can be read of the shadow file, for callers that won't write it."""
+    try:
+        return _read_shadow()[0]
+    except OSError:
+        return {}
+
+
+def load_status():
+    """Read the status file. Returns (data, whether it may be written back).
+
+    A file that can't be read is left alone: the app repairs it from its memory
+    or its backup (StatusFileStore in AgentPulseLib), which the hook can't.
+    """
+    empty = {"sessions": {}, "settings": {}}
+    try:
+        with open(STATUS_FILE, "rb") as f:
+            data = parse_json(f.read())
+    except FileNotFoundError:
+        return empty, True
+    except (OSError, ValueError):
+        return empty, False
+    if not isinstance(data, dict):
+        return empty, False
+    data = {**empty, **{k: v for k, v in data.items() if v is not None}}
+    sessions, pool = data["sessions"], data.get("symbol_pool")
+    readable = (isinstance(sessions, dict) and all(isinstance(s, dict) for s in sessions.values())
+                and isinstance(data["settings"], dict)
+                and (pool is None or (isinstance(pool, dict) and isinstance(pool.get("available"), list)
+                                      and isinstance(pool.get("assigned"), dict))))
+    return (data, True) if readable else (empty, False)
+
+
+def _write_json(path, data, indent, private=True):
+    """Replace a JSON file in one step. Private: readable only by the user."""
+    text = repair_json(json.dumps(data, indent=indent))
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
-        os.fchmod(f.fileno(), 0o600)
-        json.dump(data, f, indent=indent)
+        if private:
+            os.fchmod(f.fileno(), 0o600)
+        f.write(text)
     os.replace(tmp, path)
 
 
-def _save_shadow(shadow):
-    _write_private(SHADOW_FILE, shadow, 2)
+def _save_shadow(shadow, was_damaged):
+    if was_damaged:
+        set_aside(SHADOW_FILE)
+    _write_json(SHADOW_FILE, shadow, 2)
 
 
 def update_shadow(session_key, fields):
@@ -139,8 +253,9 @@ def update_shadow(session_key, fields):
     Once a session leaves the list, this is the only copy of it until it
     reaches history, so entries stay while their process is alive. The app
     records entries whose process has died (ShadowFile in AgentPulseLib).
+    Raises OSError, leaving the file alone, if it can't be opened or saved.
     """
-    shadow = _load_shadow()
+    shadow, damaged = _read_shadow()
     entry = shadow.get(session_key, {})
     entry.update(fields)
     entry["_updated"] = time.time()
@@ -149,14 +264,14 @@ def update_shadow(session_key, fields):
     shadow = {k: v for k, v in shadow.items()
               if now - v.get("_updated", 0) < SHADOW_MAX_AGE
               or (v.get("pid") and _is_pid_alive(v["pid"]))}
-    _save_shadow(shadow)
+    _save_shadow(shadow, damaged)
 
 
 def pop_shadow(session_key):
     """Remove a session's shadow entry."""
-    shadow = _load_shadow()
+    shadow, damaged = _read_shadow()
     if shadow.pop(session_key, None) is not None:
-        _save_shadow(shadow)
+        _save_shadow(shadow, damaged)
 
 
 # What a session gets back if it left the list and then carried on. Not its
@@ -197,8 +312,8 @@ def load_history():
     with open(HISTORY_FILE, "rb") as f:
         raw = f.read()
     try:
-        items = json.loads(raw)
-    except ValueError:  # covers bad JSON and bad UTF-8
+        items = parse_json(raw)
+    except ValueError:
         items = None
     entries = [e for e in items if isinstance(e, dict)] if isinstance(items, list) else []
     if not isinstance(items, list) or len(entries) != len(items):
@@ -210,7 +325,7 @@ def load_history():
 
 def save_history(history):
     """Replace the history file in one step. Call with the lock held."""
-    _write_private(HISTORY_FILE, history[:MAX_HISTORY], 4)
+    _write_json(HISTORY_FILE, history[:MAX_HISTORY], 4)
 
 
 def record_to_history(session, session_key, now):
@@ -844,11 +959,7 @@ def _started_by_t3(pid):
 
 def _last_seen_session(session_key):
     """The session as of its previous event, even if it has left the list."""
-    try:
-        with open(STATUS_FILE, "r") as f:
-            session = json.load(f)["sessions"].get(session_key)
-    except (OSError, ValueError, KeyError):
-        session = None
+    session = load_status()[0]["sessions"].get(session_key)
     return session or _load_shadow().get(session_key, {})
 
 
@@ -874,11 +985,11 @@ def update_status(status, summary=None, stdin_data=None):
     if stdin_data is None:
         stdin_data = {}
 
-    session_key = stdin_data.get("session_id") or os.environ.get("TERM_SESSION_ID") or os.getcwd()
+    session_key = clean_text(stdin_data.get("session_id") or os.environ.get("TERM_SESSION_ID") or os.getcwd())
     # cwd is refreshed on every hook event — always the session's current working
     # directory, not necessarily where it was launched from. Drives: grouping headers,
     # fallback summary label, worktree lineage display, Open in Terminal, Click to Branch.
-    cwd = stdin_data.get("cwd") or os.getcwd()
+    cwd = clean_text(stdin_data.get("cwd") or os.getcwd())
     name = os.path.basename(cwd)
     pid = os.getppid()
 
@@ -893,16 +1004,9 @@ def update_status(status, summary=None, stdin_data=None):
     history_failed = False
 
     with shared_lock():
-        # Load existing data
-        data = {"sessions": {}, "settings": {}}
-        if os.path.exists(STATUS_FILE):
-            try:
-                with open(STATUS_FILE, "r") as f:
-                    data = json.load(f)
-            except (json.JSONDecodeError, IOError):
-                pass
-
-        sessions = data.get("sessions", {})
+        # If it can't be read, carry on without it: history still needs this event
+        data, can_save = load_status()
+        sessions = data["sessions"]
 
         # Dedup by TTY: if another session owns this TTY, it's stale
         # (e.g. user exited and resumed in the same terminal tab)
@@ -942,7 +1046,10 @@ def update_status(status, summary=None, stdin_data=None):
                     print(f"AgentPulse: history not saved: {e}", file=sys.stderr)
             # If that failed, keep the session: the app retries once Claude exits
             if not history_failed:
-                pop_shadow(session_key)
+                try:
+                    pop_shadow(session_key)
+                except OSError as e:  # the app drops the copy later
+                    print(f"AgentPulse: session copy not removed: {e}", file=sys.stderr)
                 sessions.pop(session_key, None)
                 release_symbol(data, session_key)
         elif stdin_data.get("hook_event_name") == "SubagentStop":
@@ -1047,7 +1154,7 @@ def update_status(status, summary=None, stdin_data=None):
                     "t3_thread": t3_thread,
                 }
                 sym = session.get("symbol")
-                if sym:
+                if sym and can_save:  # without the file, it's only a guess
                     shadow_fields["symbol"] = sym
                 s = session.get("summary")
                 if s:
@@ -1061,15 +1168,17 @@ def update_status(status, summary=None, stdin_data=None):
                 pt = session.get("prompt_timeline")
                 if pt:
                     shadow_fields["prompt_timeline"] = pt
-                update_shadow(session_key, shadow_fields)
+                try:
+                    update_shadow(session_key, shadow_fields)
+                except OSError as e:
+                    print(f"AgentPulse: session copy not saved: {e}", file=sys.stderr)
 
         data["sessions"] = sessions
 
-        # Write atomically
-        tmp_file = STATUS_FILE + ".tmp"
-        with open(tmp_file, "w") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp_file, STATUS_FILE)
+        if can_save:
+            _write_json(STATUS_FILE, data, 2, private=False)
+        else:
+            print("AgentPulse: status file can't be read, left for the app to repair", file=sys.stderr)
 
     # Also when the app recorded the session first: it can't work out the cost
     if status == "closed" and not history_failed:

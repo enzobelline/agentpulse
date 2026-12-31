@@ -56,6 +56,32 @@ struct ShadowFileTests {
         }
     }
 
+    @Test("Half an emoji in one copy doesn't hide the others")
+    func halfEmoji() throws {
+        try withTemp { file, url in
+            let text = try String(contentsOf: url, encoding: .utf8)
+            try Data(text.replacingOccurrences(of: "Fix parser", with: #"Fix \ud83d"#).utf8).write(to: url)
+            #expect(file.endedSessions()["dead"]?.summary == "Fix \u{FFFD}")
+            #expect(file.runningPids().count == 1)
+            file.rename("live", to: "New")
+            #expect(try entries(url).count == 3)
+        }
+    }
+
+    @Test("Clearing also deletes damaged copies, but nothing else")
+    func clear() throws {
+        try withTemp { file, url in
+            let folder = url.deletingLastPathComponent()
+            for name in ["shadow.json.damaged-1", "other.json.damaged-1"] {
+                try Data().write(to: folder.appendingPathComponent(name))
+            }
+            file.clear()
+            #expect(try Set(entries(url).keys) == ["live", "unknown"])
+            let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            #expect(Set(left) == ["shadow.json", "other.json.damaged-1", "lock"])
+        }
+    }
+
     @Test("Removing never drops a running session")
     func removeEnded() throws {
         try withTemp { file, url in

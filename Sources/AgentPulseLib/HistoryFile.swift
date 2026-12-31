@@ -87,7 +87,7 @@ public struct HistoryFile: Sendable {
     /// Throws only when the file exists but can't be opened.
     private func read() throws -> (entries: [HistoryEntry], isDamaged: Bool) {
         guard FileManager.default.fileExists(atPath: path) else { return ([], false) }
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let data = repairedJSON(try Data(contentsOf: URL(fileURLWithPath: path)))
         guard let items = try? JSONDecoder().decode([LenientEntry].self, from: data) else { return ([], true) }
         let entries = items.compactMap(\.entry)
         return (entries, entries.count != items.count)

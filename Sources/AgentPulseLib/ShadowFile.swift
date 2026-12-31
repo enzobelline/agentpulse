@@ -39,6 +39,15 @@ public struct ShadowFile: Sendable {
         }
     }
 
+    /// Drops every session that has ended, and the hook's copies of damaged
+    /// files: the user asked for old sessions to be gone.
+    public func clear() {
+        removeEnded(nil)
+        withFileLock(lockPath) {
+            for copy in damagedCopies(of: path) { try? FileManager.default.removeItem(atPath: copy) }
+        }
+    }
+
     /// Keeps the copy's name in step with a rename in the app.
     public func rename(_ id: String, to name: String?) {
         update { entries in
@@ -80,7 +89,7 @@ public struct ShadowFile: Sendable {
     /// nil if the file is missing or unreadable, in which case nothing is written.
     private func read() -> [String: Any]? {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return try? JSONSerialization.jsonObject(with: repairedJSON(data)) as? [String: Any]
     }
 
     private func update(_ change: ([String: Any]) -> [String: Any]) {

@@ -36,4 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar.refresh()
         sessionStore.startWatching()
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sessionStore?.saveBackup()
+    }
 }

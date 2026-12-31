@@ -62,6 +62,6 @@ final class SessionHistory {
 
     func clearAll() {
         file.clear()
-        shadow.removeEnded(nil)
+        shadow.clear()
     }
 }
