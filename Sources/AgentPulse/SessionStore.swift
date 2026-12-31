@@ -32,68 +32,66 @@ final class SessionStore {
     @ObservationIgnored private var lastPermissionCheck = Date.distantPast
     @ObservationIgnored private var lastLeftoverCheck = Date.distantPast
     @ObservationIgnored private var hasLoaded = false
+    @ObservationIgnored private let file = StatusFileStore(path: Constants.statusFile, lockPath: Constants.lockFile)
 
     // MARK: - Load
 
-    func loadStatus() {
+    /// Returns false if the file exists but can't be read for now.
+    @discardableResult
+    func loadStatus() -> Bool {
         guard FileManager.default.fileExists(atPath: Constants.statusFile) else {
             hasLoaded = true
-            return
+            return true
         }
-        do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: Constants.statusFile))
-            var decoded = try JSONDecoder().decode(StatusFile.self, from: data)
+        guard var decoded = file.load() else { return false }
+        // Save it once at startup: after an edit by hand, Swift may accept
+        // JSON that the hook doesn't
+        if !hasLoaded { file.update { _ in true } }
 
-            // Backfill symbols for sessions that predate the symbol pool
-            var needsPersist = false
-            for (key, session) in decoded.sessions where session.symbol == nil {
-                let sym: String
-                if let existing = decoded.symbolPool.assigned[key] {
-                    sym = existing
-                } else if let next = decoded.symbolPool.available.first {
-                    decoded.symbolPool.available.removeFirst()
-                    decoded.symbolPool.assigned[key] = next
-                    sym = next
-                } else {
-                    sym = "?"
-                }
-                decoded.sessions[key]?.symbol = sym
-                needsPersist = true
+        // Backfill symbols for sessions that predate the symbol pool
+        var needsPersist = false
+        for (key, session) in decoded.sessions where session.symbol == nil {
+            let sym: String
+            if let existing = decoded.symbolPool.assigned[key] {
+                sym = existing
+            } else if let next = decoded.symbolPool.available.first {
+                decoded.symbolPool.available.removeFirst()
+                decoded.symbolPool.assigned[key] = next
+                sym = next
+            } else {
+                sym = "?"
             }
-
-            // Settings first: they decide whether to notify
-            settings = decoded.settings
-            let transitions = detectStatusTransitions(old: hasLoaded ? sessions : nil, new: decoded.sessions)
-            hasLoaded = true
-            for change in transitions {
-                guard let session = decoded.sessions[change.key] else { continue }
-                postNotificationIfNeeded(key: change.key, session: session, oldStatus: change.oldStatus)
-            }
-
-            sessions = decoded.sessions
-            // Prune pinned entries that reference non-existent sessions
-            settings.pinnedSessions.removeAll { !sessions.keys.contains($0) }
-            if let champion = settings.championSession, !sessions.keys.contains(champion) {
-                settings.championSession = nil
-                // Save it too, or resuming the session would focus it again.
-                // Re-read under the lock: the session may be back by now.
-                withFileLock {
-                    var current = readCurrentFile()
-                    if current.clearMissingChampion() { writeFile(current) }
-                }
-            }
-
-            if needsPersist {
-                withFileLock {
-                    var current = readCurrentFile()
-                    current.sessions = decoded.sessions
-                    current.symbolPool = decoded.symbolPool
-                    writeFile(current)
-                }
-            }
-        } catch {
-            // Ignore corrupt files
+            decoded.sessions[key]?.symbol = sym
+            needsPersist = true
         }
+
+        // Settings first: they decide whether to notify
+        settings = decoded.settings
+        let transitions = detectStatusTransitions(old: hasLoaded ? sessions : nil, new: decoded.sessions)
+        hasLoaded = true
+        for change in transitions {
+            guard let session = decoded.sessions[change.key] else { continue }
+            postNotificationIfNeeded(key: change.key, session: session, oldStatus: change.oldStatus)
+        }
+
+        sessions = decoded.sessions
+        // Prune pinned entries that reference non-existent sessions
+        settings.pinnedSessions.removeAll { !sessions.keys.contains($0) }
+        if let champion = settings.championSession, !sessions.keys.contains(champion) {
+            settings.championSession = nil
+            // Save it too, or resuming the session would focus it again.
+            // Re-read under the lock: the session may be back by now.
+            file.update { $0.clearMissingChampion() }
+        }
+
+        if needsPersist {
+            file.update { current in
+                current.sessions = decoded.sessions
+                current.symbolPool = decoded.symbolPool
+                return true
+            }
+        }
+        return true
     }
 
     /// Update a session's context % in memory only (no file write).
@@ -130,8 +128,7 @@ final class SessionStore {
     /// updated too, so the reload doesn't alert the user to their own answer.
     private func applyStatusChanges(_ changes: [String: String]) {
         let now = Date().timeIntervalSince1970
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             var changed = false
             for (key, status) in changes {
                 // Skip if a hook got there first
@@ -146,7 +143,7 @@ final class SessionStore {
                 sessions[key] = session
                 changed = true
             }
-            if changed { writeFile(data) }
+            return changed
         }
         delegate?.sessionStoreDidUpdate()
     }
@@ -196,8 +193,7 @@ final class SessionStore {
             sessions.removeValue(forKey: key)
         }
 
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             for (key, session) in markedDone {
                 data.sessions[key]?.status = "done"
                 data.sessions[key]?.summary = session.summary
@@ -210,9 +206,12 @@ final class SessionStore {
                     data.symbolPool.available.append(sym)
                 }
             }
-            writeFile(data)
+            return true
         }
     }
+
+    /// Before quitting, so a restart has the latest version to fall back on.
+    func saveBackup() { file.flushBackup(now: true) }
 
     private func checkT3Threads() { t3Threads.tick(sessions: sessions) }
 
@@ -226,10 +225,11 @@ final class SessionStore {
     // MARK: - Save settings (read-then-write, preserving sessions)
 
     func saveSettings() {
-        withFileLock {
-            var data = readCurrentFile()
+        // Until the file has been read, these are only the defaults
+        guard hasLoaded else { return }
+        file.update { data in
             data.settings = settings
-            writeFile(data)
+            return true
         }
     }
 
@@ -237,8 +237,7 @@ final class SessionStore {
 
     func removeSessions(_ keys: [String]) {
         guard !keys.isEmpty else { return }
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             for key in keys {
                 data.sessions.removeValue(forKey: key)
                 // Release symbol back to pool
@@ -251,7 +250,7 @@ final class SessionStore {
             if let champion = data.settings.championSession, keySet.contains(champion) {
                 data.settings.championSession = nil
             }
-            writeFile(data)
+            return true
         }
         // Update in-memory state
         for key in keys { sessions.removeValue(forKey: key) }
@@ -264,35 +263,32 @@ final class SessionStore {
 
     func renameSession(_ key: String, displayName: String?) {
         sessions[key]?.displayName = displayName
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             data.sessions[key]?.displayName = displayName
-            writeFile(data)
+            return true
         }
         SessionHistory.shared.rename(key, to: displayName)
     }
 
     func togglePin(_ key: String) {
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             if let idx = data.settings.pinnedSessions.firstIndex(of: key) {
                 data.settings.pinnedSessions.remove(at: idx)
             } else {
                 data.settings.pinnedSessions.append(key)
             }
             settings.pinnedSessions = data.settings.pinnedSessions
-            writeFile(data)
+            return true
         }
     }
 
     /// Sets the champion session. Only one at a time — a new champion
     /// replaces any previous. Pass `nil` to clear.
     func setChampion(_ key: String?) {
-        withFileLock {
-            var data = readCurrentFile()
+        file.update { data in
             data.settings.championSession = key
             settings.championSession = key
-            writeFile(data)
+            return true
         }
     }
 
@@ -330,6 +326,7 @@ final class SessionStore {
                 self?.recordLeftoverSessions()
                 self?.checkPendingPermissions()
                 self?.checkT3Threads()
+                self?.file.flushBackup()
                 self?.delegate?.sessionStoreDidUpdate()
             }
         }
@@ -401,51 +398,18 @@ final class SessionStore {
 
     // MARK: - Private
 
-    /// Acquire the same lock file used by update_status.py for safe concurrent access.
-    private func withFileLock(_ body: () -> Void) {
-        AgentPulseLib.withFileLock(Constants.lockFile, body)
-    }
-
     private func checkForFileChanges() {
         guard FileManager.default.fileExists(atPath: Constants.statusFile) else { return }
         do {
             let attrs = try FileManager.default.attributesOfItem(atPath: Constants.statusFile)
             let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
             if mtime != lastMtime {
+                // Not read yet: try again next second
+                guard loadStatus() else { return }
                 lastMtime = mtime
-                loadStatus()
                 checkPendingPermissions()
                 delegate?.sessionStoreDidUpdate()
             }
-        } catch {
-            // Ignore
-        }
-    }
-
-    private func readCurrentFile() -> StatusFile {
-        guard FileManager.default.fileExists(atPath: Constants.statusFile) else {
-            return StatusFile()
-        }
-        do {
-            let data = try Data(contentsOf: URL(fileURLWithPath: Constants.statusFile))
-            return try JSONDecoder().decode(StatusFile.self, from: data)
-        } catch {
-            return StatusFile()
-        }
-    }
-
-    private func writeFile(_ statusFile: StatusFile) {
-        let dir = Constants.claudeDir
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-
-        let tmpPath = Constants.statusFile + ".tmp"
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(statusFile)
-            try data.write(to: URL(fileURLWithPath: tmpPath))
-            // POSIX rename() works even if dest exists (unlike FileManager.moveItem)
-            guard rename(tmpPath, Constants.statusFile) == 0 else { return }
         } catch {
             // Ignore
         }

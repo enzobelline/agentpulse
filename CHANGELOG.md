@@ -14,6 +14,13 @@ adheres to [Semantic Versioning](https://semver.org/).
   notifications used when `terminal-notifier` isn't installed.
 
 ### Fixed
+- Text cut in the middle of an emoji could freeze the session list, then wipe
+  it along with your pins, names and settings. Now only the broken character is
+  replaced, by "�", and files already damaged this way recover by themselves.
+- A damaged status file is repaired instead of replaced with an empty one.
+  AgentPulse keeps what it can still read and restores the rest from memory, or
+  after a restart from a backup it now keeps
+  (`~/.claude/session-status.json.backup`). The damaged file is copied aside.
 - T3 threads stay in the list until you settle them in T3. They used to
   disappear when T3 stopped an idle thread. A project's threads appear once
   AgentPulse has seen one of them run. Threads in T3's own worktrees are now

@@ -55,6 +55,17 @@ struct HistoryFileTests {
         }
     }
 
+    @Test("Half an emoji loses only that character, not the entry")
+    func halfEmoji() throws {
+        let broken = json("a").replacingOccurrences(of: "Work", with: #"Fix 😀 \ud83d"#)
+        try withTemp("[\(broken), \(json("b"))]") { file, url in
+            #expect(file.load().map(\.summary) == ["Fix 😀 \u{FFFD}", "Work"])
+            #expect(file.add(entry("c")))
+            #expect(file.load().map(\.sessionId) == ["c", "a", "b"])
+            try #expect(damagedCopies(url).isEmpty)
+        }
+    }
+
     @Test("A truncated file is copied aside before it is replaced")
     func truncatedFile() throws {
         let original = "[\(json("a")), {\"symb"

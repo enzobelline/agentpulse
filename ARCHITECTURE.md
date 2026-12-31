@@ -243,9 +243,26 @@ Rules both follow (`HistoryFile` in AgentPulseLib; `load_history` and `save_hist
 4. Leave the file alone if it can't be opened.
 5. If saving fails, keep the session and its shadow copy, so the app can retry.
 
-**Clear** also deletes damaged copies, backfill backups, and shadow copies of sessions that have ended.
+**Clear** also deletes damaged copies of the history and shadow files, backfill backups, and shadow copies of sessions that have ended.
 
 Double-clicking a history entry opens its T3 thread if it has one. Otherwise it runs `cd <directory> && claude --resume <sessionId>` in a new Terminal window. The `sessionId` from hooks IS the same UUID used by `claude --resume`.
+
+### Broken text and damaged files
+
+Text cut in the middle of an emoji leaves half a character (a lone surrogate, such as `\ud83d`). Python's `json` accepts it; Swift then rejects the status and shadow files whole, and drops the history entry. Both sides therefore replace it, and bytes that aren't UTF-8, with U+FFFD: `repair_json` in Python on the hook's input, on every file it reads and on everything it writes, and `repairedJSON` in AgentPulseLib on every one of these files it reads. Keep the two in step. They work on JSON text, not parsed values, so no field can be missed.
+
+Neither side replaces a file it couldn't read with an empty one. A missing file is different: starting empty is right.
+
+| `session-status.json` | App (`StatusFileStore`) | Hook (`load_status`) |
+|---|---|---|
+| Only broken text | Repairs the text, keeps everything | Same |
+| Damaged | Copies it aside, keeps each value that reads, fills the rest from the last good version in memory, else from the backup | Leaves it for the app, but still updates shadow and history |
+| Can't be opened, copied or saved | Leaves it alone and tries again every second | Leaves it alone |
+
+- **Only the app repairs a damaged status file**, because the hook has no memory of the settings. If the app isn't running, the file waits until it starts. The app also saves the file once at startup, because Swift accepts some JSON that Python rejects, such as a trailing comma left by a hand edit.
+- **Backup:** `session-status.json.backup` is written only by the app, and only from a version it read or saved without damage: at once when settings, pins or names change, otherwise at most once a minute, and on quit. If it exists but can't be opened, the repair waits, so it is never replaced by something worse. It holds sessions as well as settings, because loading drops pins whose session isn't listed. Restored sessions that have since ended are removed by the reaper.
+- **Copies** are named `<file>.damaged-<time>`. For the status and shadow files, an identical copy is never made twice and only the newest three are kept.
+- **Shadow file:** the hook copies a damaged one aside, then starts again with the entries that read. The app never writes one it can't read.
 
 ### History management
 

@@ -84,7 +84,7 @@ public struct Session: Codable {
     }
 }
 
-public struct Settings: Codable {
+public struct Settings: Codable, Equatable {
 
     public var soundEnabled: Bool
     public var notificationsEnabled: Bool
