@@ -12,7 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   running ones, and the menu bar counts them, such as "2 new". Opening the
   thread in T3 or AgentPulse, running it again or settling it clears the label.
   Right-click and choose "Mark as New" to bring it back. Only threads that
-  finish after this update get a label.
+  finish after this update get a label. Finished threads without one sort at
+  the bottom, even while their Claude is still open.
 
 ### Security
 - A folder name containing shell syntax, such as `$(command)`, could run that
