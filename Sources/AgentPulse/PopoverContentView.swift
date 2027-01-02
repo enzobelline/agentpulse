@@ -96,7 +96,8 @@ struct PopoverContentView: View {
         // footer counting one version while rows render another.
         let sessions = store.sessions
         let rows = store.rows
-        let grouped = groupSessions(rows)
+        let labels = store.t3Threads.labels(of: rows)
+        let grouped = groupSessions(rows, labels: labels)
         let counts = countStatuses(rows)
         let clearable = clearableRows(rows, sessions: sessions)
 
@@ -138,6 +139,7 @@ struct PopoverContentView: View {
                                     session: session,
                                     actions: actions,
                                     spinnerIdx: spinnerIdx,
+                                    label: labels[key],
                                     isPinned: store.settings.pinnedSessions.contains(key),
                                     isChampion: store.settings.championSession == key,
                                     hasOtherChampion: store.settings.championSession != nil
@@ -158,7 +160,7 @@ struct PopoverContentView: View {
                                 )
                                 // Force a fresh view identity when status or champion
                                 // state changes so in-place mutations re-render.
-                                .id("\(key):\(session.status):\(store.settings.championSession == key)")
+                                .id("\(key):\(session.status):\(store.settings.championSession == key):\(labels[key]?.rawValue ?? "")")
                                 Divider().padding(.horizontal, 16).opacity(0.5)
                             }
                         }
@@ -287,11 +289,14 @@ struct PopoverContentView: View {
 
     // MARK: - Grouping
 
-    private func groupSessions(_ sessions: [String: Session]) -> [(directory: String, items: [(key: String, session: Session)])] {
+    private func groupSessions(
+        _ sessions: [String: Session], labels: [String: ThreadLabel]
+    ) -> [(directory: String, items: [(key: String, session: Session)])] {
         let sorted = AgentPulseLib.sortedByPriority(
             sessions.map { $0 },
             pinnedSessions: store.settings.pinnedSessions,
-            championSession: store.settings.championSession
+            championSession: store.settings.championSession,
+            labels: labels
         )
         var groups: [(directory: String, items: [(key: String, session: Session)])] = []
         var groupIndex: [String: Int] = [:]
@@ -380,6 +385,7 @@ struct SessionRowView: View {
     let session: Session
     let actions: SessionActions
     var spinnerIdx: Int = 0
+    var label: ThreadLabel?
     var isPinned: Bool = false
     var isChampion: Bool = false
     var hasOtherChampion: Bool = false
@@ -454,6 +460,15 @@ struct SessionRowView: View {
                             .font(.system(size: 14))
                             .lineLimit(1)
                     }
+                    if let label {
+                        Text(label == .failed ? "Failed" : "New")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(label == .failed ? Color.red : Color.blue))
+                            .fixedSize()
+                    }
                 }
 
                 HStack(spacing: 6) {
@@ -469,7 +484,7 @@ struct SessionRowView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    if let word = statusWord(session.status) {
+                    if let word = statusWord(session.status), label != .failed {
                         Text("— \(word)")
                             .font(.system(size: 12))
                             .foregroundStyle(session.status == "failed" ? Color.red : Color.secondary)
@@ -513,7 +528,7 @@ struct SessionRowView: View {
                 NSCursor.arrow.set()
             }
         }
-        .opacity(isFinished(session.status) || session.status == outOfDateStatus ? 0.6 : 1.0)
+        .opacity(label == nil && (isFinished(session.status) || session.status == outOfDateStatus) ? 0.6 : 1.0)
         .onTapGesture {
             dismiss?()
             actions.openSession(key: key)
@@ -522,6 +537,12 @@ struct SessionRowView: View {
             Button(session.t3Thread == nil ? "Go to Terminal" : "Open in T3") {
                 dismiss?()
                 actions.openSession(key: key)
+            }
+
+            if label == nil, actions.canMarkAsNew(session) {
+                Button("Mark as New") {
+                    actions.markAsNew(session)
+                }
             }
 
             if isKeptThread(key) {

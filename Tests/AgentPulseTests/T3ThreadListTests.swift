@@ -276,10 +276,10 @@ struct T3ThreadListTests {
     func endedRows() {
         for status in ["failed", "stopped"] {
             #expect(sessionSortKey(key: "s", session: session(status), pinnedSessions: []) == (2, 1))
-            #expect(sessionSortKey(key: "t3:a", session: session(status), pinnedSessions: []) == (4, -1))
+            #expect(sessionSortKey(key: "t3:a", session: session(status), pinnedSessions: []) == (5, -1))
             #expect(statusWord(status) == status)
         }
-        #expect(sessionSortKey(key: "s", session: session("starting"), pinnedSessions: []) == (3, 1))
+        #expect(sessionSortKey(key: "s", session: session("starting"), pinnedSessions: []) == (4, 1))
         #expect(statusWord("starting") == "starting")
         #expect(statusWord("done") == nil)
     }
