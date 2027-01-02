@@ -20,6 +20,12 @@ enum Constants {
         return "\(home)/.t3/userdata/environment-id"
     }()
 
+    /// T3's own database. Only ever read.
+    static let t3DatabaseFile: String = {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return "\(home)/.t3/userdata/statev2.sqlite"
+    }()
+
     static let spinnerFrames: [String] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     static let iconWaiting  = "⏸"
     static let iconDone     = "✓"

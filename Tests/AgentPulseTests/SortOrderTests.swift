@@ -133,7 +133,7 @@ struct SortOrderTests {
 
     // MARK: - Direct sort key API
 
-    @Test("Sort key tier values: champion=0, pinned=1, attention=2, running=3")
+    @Test("Sort key tier values: champion=0, pinned=1, attention=2, running=4")
     func sortKeyTierValues() {
         let s = session(status: "running")
         let champion = sessionSortKey(key: "k", session: s, pinnedSessions: [], championSession: "k")
@@ -144,7 +144,7 @@ struct SortOrderTests {
         #expect(champion.0 == 0)
         #expect(pinned.0 == 1)
         #expect(attention.0 == 2)
-        #expect(running.0 == 3)
+        #expect(running.0 == 4)
     }
 
     @Test("Champion outranks pinned and waiting")

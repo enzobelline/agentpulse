@@ -18,9 +18,14 @@ public struct T3Thread: Codable, Equatable, Sendable {
     public var waitingForInput: Bool
     public var settled: Bool
     public var updatedAt: String
+    /// The newest run, which may still be queued.
+    public var latestRunId: String?
+    /// "subagent" for a helper thread.
+    public var relationshipToParent: String?
 
     public init(threadId: String, projectId: String, title: String, status: String,
-                waitingForInput: Bool = false, settled: Bool = false, updatedAt: String = "") {
+                waitingForInput: Bool = false, settled: Bool = false, updatedAt: String = "",
+                latestRunId: String? = nil, relationshipToParent: String? = nil) {
         self.threadId = threadId
         self.projectId = projectId
         self.title = title
@@ -28,6 +33,8 @@ public struct T3Thread: Codable, Equatable, Sendable {
         self.waitingForInput = waitingForInput
         self.settled = settled
         self.updatedAt = updatedAt
+        self.latestRunId = latestRunId
+        self.relationshipToParent = relationshipToParent
     }
 
     /// T3 can add, drop or change fields, so only the IDs are required.
@@ -43,6 +50,8 @@ public struct T3Thread: Codable, Equatable, Sendable {
         waitingForInput = read(.waitingForInput, or: false)
         settled = read(.settled, or: false)
         updatedAt = read(.updatedAt, or: "")
+        latestRunId = read(.latestRunId, or: nil)
+        relationshipToParent = read(.relationshipToParent, or: nil)
     }
 }
 
