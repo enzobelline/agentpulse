@@ -170,7 +170,7 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 
 - T3's list doesn't say when a thread finished or was opened, so `readT3Activity` reads that every 3 seconds from T3's database, `~/.t3/userdata/statev2.sqlite`. It uses the system's SQLite, in the background, and only for the fields it needs. Its contents are never logged.
 - The connection is read-only. Even so, SQLite would create the `-wal` and `-shm` files if they were missing, which they are while T3 is closed, so the database is then left alone.
-- The format is private to T3. If anything is missing, locked or unreadable, `T3Thread.status` and `latestRunId` have to do: a label then needs the finish to be seen as it happens, and opening the thread in T3 isn't noticed.
+- The format is private to T3. If anything is missing, locked or unreadable, `T3Thread.status` and `latestRunId` have to do: a label then needs the finish to be seen as it happens, and opening the thread in T3 isn't noticed. An answer from the list counts only if T3 was asked at least 2 seconds after the database was last read (`projectsToDistrust`), so one failed read can't bring back older news.
 - The run that finished is the latest one with a finish time, not `latestRunId`, which can already be a queued message. Runs that were undone, or cancelled before they started, don't count.
 - A thread counts as opened if `lastVisitedAt` is at or after the finish, or `opens.openedAt` is after it. `lastVisitedAt` holds the thread's last change as of the visit, so opening an unchanged thread doesn't move it. That is why only `openedAt` ends "Mark as New".
 - T3 notes up to 10 seconds late that the user is watching a thread, so a label appears 12 seconds after the finish.

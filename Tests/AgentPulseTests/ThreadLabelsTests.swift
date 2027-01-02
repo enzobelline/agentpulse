@@ -132,7 +132,7 @@ struct ThreadLabelsTests {
         #expect(labels.label(for: "a", now: 1000) == .new)
     }
 
-    @Test("Labels survive a restart, and a thread that is gone is forgotten")
+    @Test("Labels survive a restart, and an unreadable entry costs only itself")
     func saved() throws {
         var labels = ThreadLabels(since: 100)
         labels.update([thread()], activity: ["a": finished()], now: 300)
@@ -140,7 +140,25 @@ struct ThreadLabelsTests {
         let loaded = try JSONDecoder().decode(ThreadLabels.self, from: JSONEncoder().encode(labels))
         #expect(loaded == labels)
         #expect(loaded.label(for: "a", now: 1000) == .failed)
+        let odd = #"{"since":100,"states":{"a":{"label":"new"},"b":{"label":"something new"}},"more":1}"#
+        let partly = try JSONDecoder().decode(ThreadLabels.self, from: Data(odd.utf8))
+        #expect(partly.since == 100)
+        #expect(partly.label(for: "a", now: 1000) == .new)
+        #expect(!partly.canMark("b"))
+    }
+
+    @Test("A thread missing from the list is remembered for a day")
+    func missing() {
+        var labels = ThreadLabels(since: 100)
+        labels.update([thread()], activity: ["a": finished()], now: 300)
+        labels.open("a", now: 400)
         labels.update([], activity: [:], now: 500)
+        labels.update([thread()], activity: ["a": finished()], now: 600)
+        #expect(labels.label(for: "a", now: 1000) == nil)
+        labels.update([], activity: [:], now: 700)
+        labels.update([], activity: [:], now: 700 + 24 * 3600 - 1)
+        #expect(labels.canMark("a"))
+        labels.update([], activity: [:], now: 700 + 24 * 3600)
         #expect(!labels.canMark("a"))
     }
 
@@ -175,6 +193,55 @@ struct ThreadLabelsTests {
         labels.update([thread("running")], activity: [:], outOfDate: ["P"], now: 400)
         #expect(labels.label(for: "a", now: 1000) == .new)
         labels.update([thread("running")], activity: [:], now: 400)
+        #expect(labels.label(for: "a", now: 1000) == nil)
+    }
+
+    @Test("Opening a thread before its next run doesn't clear that run's label")
+    func openedBeforeRun() {
+        // Lost after a finish was read, and after settling
+        for first in [thread(), thread(settled: true)] {
+            var labels = ThreadLabels(since: 100)
+            labels.update([first], activity: first.settled ? [:] : ["a": finished()], now: 300)
+            labels.open("a", now: 400)
+            labels.update([thread("running", run: "r2")], activity: [:], now: 500)
+            labels.update([thread(run: "r2")], activity: [:], now: 600)
+            labels.update([thread(run: "r2")], activity: [:], now: 700)
+            #expect(labels.label(for: "a", now: 1000) == .new)
+            labels.open("a", now: 800)
+            #expect(labels.label(for: "a", now: 1000) == nil)
+        }
+    }
+
+    @Test("A thread first seen watching a pull request isn't new when that ends")
+    func firstSeenWatching() {
+        #expect(listLabel(thread("waiting"), thread()) == nil)
+        #expect(listLabel(thread("waiting"), thread("running", run: "r2"), thread("waiting", run: "r2"), thread(run: "r2")) == .new)
+    }
+
+    @Test("A list older than the last database read, or not asked for yet, isn't trusted")
+    func distrusted() {
+        let askedAt: [String: TimeInterval] = ["old": 100, "soon": 101.9, "fine": 102, "broken": 200]
+        #expect(projectsToDistrust(["old", "soon", "fine", "broken", "never"], problems: ["broken"],
+                                   askedAt: askedAt, databaseReadAt: 100) == ["old", "soon", "broken", "never"])
+    }
+
+    @Test("One failed read of the database changes nothing", arguments: ["running", "completed"])
+    func failedRead(listStatus: String) {
+        var labels = ThreadLabels(since: 100)
+        labels.update([thread()], activity: ["a": finished(run: "r2", at: 200)], now: 300)
+        let before = labels
+        let stale = projectsToDistrust(["P"], problems: [], askedAt: ["P": 290], databaseReadAt: 300)
+        labels.update([thread(listStatus)], activity: [:], outOfDate: stale, now: 301)
+        #expect(labels == before)
+    }
+
+    @Test("Opening in T3 clears a label even if the list had named another run")
+    func otherRunInList() {
+        var labels = ThreadLabels(since: 100)
+        labels.update([thread(run: "r0")], activity: ["a": finished(run: "r2", visited: 200)], now: 300)
+        labels.update([thread(run: "r1")], activity: [:], now: 400)
+        #expect(labels.label(for: "a", now: 1000) == .new)
+        labels.update([thread(run: "r1")], activity: ["a": finished(run: "r2", visited: 200)], now: 500)
         #expect(labels.label(for: "a", now: 1000) == nil)
     }
 

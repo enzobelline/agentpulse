@@ -57,7 +57,7 @@ public struct T3Thread: Codable, Equatable, Sendable {
 
 /// A value that is nil if it can't be read, so that it doesn't make the whole
 /// list around it unreadable.
-private struct Readable<Value: Decodable>: Decodable {
+struct Readable<Value: Decodable>: Decodable {
     let value: Value?
     init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
 }
