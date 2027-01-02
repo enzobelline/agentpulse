@@ -336,6 +336,35 @@ struct T3RowsTests {
         }
     }
 
+    // MARK: - Settings
+
+    @Test("Settings are saved again once a status file that couldn't be read is deleted, with no hook firing")
+    func unreadableStatusFile() async throws {
+        try await withWorld { world in
+            let files = FileManager.default
+            try world.startClaude("terminal", settings: ["done_sound": "Hero"])
+            let before = files.contents(atPath: Constants.statusFile)
+            try files.setAttributes([.posixPermissions: 0], ofItemAtPath: Constants.statusFile)
+            try #require(files.contents(atPath: Constants.statusFile) == nil)
+            try await world.pass(seconds: 0.5)
+            #expect(world.store.sessions.isEmpty)
+
+            // Readable again, but not read yet: the app only has defaults, so it must not save them
+            try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Constants.statusFile)
+            world.store.saveSettings()
+            #expect(files.contents(atPath: Constants.statusFile) == before)
+            try files.setAttributes([.posixPermissions: 0], ofItemAtPath: Constants.statusFile)
+
+            try files.removeItem(atPath: Constants.statusFile)
+            world.store.everySecond()
+            world.store.settings.doneSound = "Tink"
+            world.store.saveSettings()
+            world.restartApp()
+            try await world.pass(seconds: 0.5)
+            #expect(world.store.settings.doneSound == "Tink")
+        }
+    }
+
     // MARK: - Rules
 
     @Test("With T3 closed, rows stay without a status and nothing is written for them")
