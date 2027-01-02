@@ -12,10 +12,16 @@ final class T3ThreadStore {
     /// Why some rows may be out of date, by project.
     private(set) var problems: [String: String] = [:]
 
+    /// When T3 was asked for the threads in `list`, by project. Not saved: after
+    /// a restart, live rows go by the hook until T3 has answered.
+    private var askedAt: [String: TimeInterval] = [:]
+
     @ObservationIgnored private var isChecking = false
     @ObservationIgnored private var lastSeen: [String: String] = [:]
     /// When to ask about each project next.
     @ObservationIgnored private var nextCheck: [String: Date] = [:]
+    /// When T3's list has caught up with each project's last session change.
+    @ObservationIgnored private var caughtUpAt: [String: Date] = [:]
     /// When to ask again about a folder that was looked up.
     @ObservationIgnored private var nextLookup: [String: Date] = [:]
     @ObservationIgnored private var mainFolders: [String: String] = [:]
@@ -37,7 +43,7 @@ final class T3ThreadStore {
     }
 
     func rows(with sessions: [String: Session]) -> [String: Session] {
-        rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys))
+        rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys), askedAt: askedAt)
     }
 
     /// Shown on a kept row that may be out of date.
@@ -59,9 +65,9 @@ final class T3ThreadStore {
             session.t3Thread.map { ($0, session.status) }
         }, uniquingKeysWith: { first, _ in first })
         if seen != lastSeen {
-            // T3 updates its own list a moment after Claude's hook runs.
-            let soon = Date().addingTimeInterval(2)
+            let soon = Date().addingTimeInterval(t3ListDelay)
             for thread in list.threads where seen[thread.threadId] != lastSeen[thread.threadId] {
+                caughtUpAt[thread.projectId] = soon
                 nextCheck[thread.projectId] = min(nextCheck[thread.projectId] ?? soon, soon)
             }
             lastSeen = seen
@@ -85,18 +91,22 @@ final class T3ThreadStore {
         // Set before asking, so a change during the wait can bring them forward
         let active = list.activeProjects(in: sessions)
         for id in projects {
-            nextCheck[id] = now.addingTimeInterval(active.contains(id) ? Self.interval : Self.slowInterval)
+            nextCheck[id] = nextT3Check(after: now, caughtUpAt: caughtUpAt[id],
+                                        interval: active.contains(id) ? Self.interval : Self.slowInterval)
         }
         for folder in folders { nextLookup[folder] = now.addingTimeInterval(Self.slowInterval) }
         let t3 = Self.t3Paths.first { FileManager.default.isExecutableFile(atPath: $0) }
         Task {
             var new = list
             var problems = self.problems
+            var askedAt = self.askedAt
             var isRunning = true
             for id in projects where isRunning {
+                let asked = Date().timeIntervalSince1970
                 let answer = await Self.ask(t3, project: id)
                 if new.update(project: id, with: answer) {
                     problems[id] = nil
+                    askedAt[id] = asked
                 } else if answer == .notRunning {
                     isRunning = false
                     for id in new.projects.keys { problems[id] = "T3 not running" }
@@ -105,10 +115,14 @@ final class T3ThreadStore {
                 }
             }
             for folder in folders where isRunning {
+                let asked = Date().timeIntervalSince1970
                 switch await Self.ask(t3, project: folder) {
                 case .threads(let threads):
                     new.addProject(folder: mainFolder(of: folder), threads: threads)
-                    for id in Set(threads.map(\.projectId)) { problems[id] = nil }
+                    for id in Set(threads.map(\.projectId)) {
+                        problems[id] = nil
+                        askedAt[id] = asked
+                    }
                 case .notRunning:
                     isRunning = false
                     nextLookup[folder] = nil
@@ -127,6 +141,7 @@ final class T3ThreadStore {
                 list = new
                 save()
             }
+            self.askedAt = askedAt
             isChecking = false
         }
     }

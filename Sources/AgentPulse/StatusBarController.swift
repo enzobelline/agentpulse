@@ -204,6 +204,9 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         case "running": return Constants.spinnerFrames[spinnerIdx]
         case "waiting": return Constants.iconWaiting
         case "done":    return Constants.iconDone
+        case "failed":  return Constants.iconFailed
+        case "stopped": return Constants.iconStopped
+        case "starting": return Constants.iconStarting
         default:        return Constants.iconSleeping
         }
     }

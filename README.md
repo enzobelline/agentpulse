@@ -47,6 +47,7 @@ Both paths set up the same thing: Claude Code hooks, a LaunchAgent, and the opti
 - `⠋` Spinner = running
 - `‖` = waiting for permission
 - `✓` = done
+- `✗` = failed, `⊘` = stopped, `◌` = starting (T3 threads only)
 - Symbols (◆ ● ▲ ■ ★ etc.) = unique per-session identity
 - `…(N)` = additional sessions beyond the visible limit
 

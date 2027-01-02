@@ -98,8 +98,7 @@ struct PopoverContentView: View {
         let rows = store.rows
         let grouped = groupSessions(rows)
         let counts = countStatuses(rows)
-        // Kept T3 threads stay until they are settled in T3
-        let clearable = rows.filter { $0.value.status == "done" && !isKeptThread($0.key) }.map(\.key)
+        let clearable = clearableRows(rows, sessions: sessions)
 
         return VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -244,6 +243,11 @@ struct PopoverContentView: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
+                if counts.failed > 0 {
+                    Text("· \(counts.failed) failed")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
                 if counts.done > 0 {
                     Text("· \(counts.done) done")
                         .font(.caption2)
@@ -354,17 +358,18 @@ struct PopoverContentView: View {
         }
     }
 
-    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, done: Int) {
-        var r = 0, w = 0, d = 0
+    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, failed: Int, done: Int) {
+        var r = 0, w = 0, f = 0, d = 0
         for s in sessions.values {
             switch s.status {
             case "running": r += 1
             case "waiting": w += 1
+            case "failed": f += 1
             case "done": d += 1
             default: break
             }
         }
-        return (r, w, d)
+        return (r, w, f, d)
     }
 }
 
@@ -388,6 +393,7 @@ struct SessionRowView: View {
 
     @State private var isHovered = false
     @State private var editBuffer: String = ""
+    @State private var suggestedName = ""
     @FocusState private var editFieldFocused: Bool
 
     var body: some View {
@@ -426,6 +432,7 @@ struct SessionRowView: View {
                             .focused($editFieldFocused)
                             .onAppear {
                                 editBuffer = session.displayName ?? AgentPulseLib.displaySummary(for: session)
+                                suggestedName = editBuffer
                                 editFieldFocused = true
                             }
                             .onChange(of: editBuffer) { _, newValue in
@@ -435,13 +442,9 @@ struct SessionRowView: View {
                                     editBuffer = String(newValue.prefix(40))
                                 }
                             }
-                            .onSubmit {
-                                onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
-                            }
+                            .onSubmit { commitEdit() }
                             .onChange(of: editFieldFocused) { _, focused in
-                                if !focused && isEditing {
-                                    onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
-                                }
+                                if !focused && isEditing { commitEdit() }
                             }
                             .onExitCommand {
                                 onCancelEdit()
@@ -464,6 +467,12 @@ struct SessionRowView: View {
                         Text("— \(problem)")
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
+                    }
+
+                    if let word = statusWord(session.status) {
+                        Text("— \(word)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(session.status == "failed" ? Color.red : Color.secondary)
                     }
 
                     if let activity = AgentPulseLib.displayActivity(for: session),
@@ -504,7 +513,7 @@ struct SessionRowView: View {
                 NSCursor.arrow.set()
             }
         }
-        .opacity(session.status == "done" || session.status == outOfDateStatus ? 0.6 : 1.0)
+        .opacity(isFinished(session.status) || session.status == outOfDateStatus ? 0.6 : 1.0)
         .onTapGesture {
             dismiss?()
             actions.openSession(key: key)
@@ -522,6 +531,17 @@ struct SessionRowView: View {
             } else {
                 sessionMenu
             }
+        }
+    }
+
+    /// Saves the name, unless it is still the suggested one: saving that would
+    /// keep showing an old title or prompt as the user's own name.
+    private func commitEdit() {
+        // The field stops at 40 characters, so a longer suggestion is cut
+        if editBuffer == suggestedName || editBuffer == String(suggestedName.prefix(40)) {
+            onCancelEdit()
+        } else {
+            onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
         }
     }
 
@@ -587,6 +607,9 @@ struct SessionRowView: View {
         case "running": return Constants.spinnerFrames[spinnerIdx % Constants.spinnerFrames.count]
         case "waiting": return Constants.iconWaiting
         case "done":    return Constants.iconDone
+        case "failed":  return Constants.iconFailed
+        case "stopped": return Constants.iconStopped
+        case "starting": return Constants.iconStarting
         default:        return Constants.iconSleeping
         }
     }
@@ -598,7 +621,8 @@ struct SessionRowView: View {
 
     private var statusColor: Color {
         switch session.status {
-        case "running": return .green
+        case "running", "starting": return .green
+        case "failed":  return .red
         case "waiting": return .orange
         case "done":    return .gray
         default:        return .gray.opacity(0.5)

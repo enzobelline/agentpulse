@@ -24,6 +24,9 @@ enum Constants {
     static let iconWaiting  = "⏸"
     static let iconDone     = "✓"
     static let iconSleeping = "○"
+    static let iconFailed   = "✗"
+    static let iconStopped  = "⊘"
+    static let iconStarting = "◌"
 
     static let maxVisibleRange = 1...7
     static let autoClearOptions = [0, 5, 15, 30, 60, 180, 1440]
