@@ -933,11 +933,11 @@ def track_permissions(session, status, stdin_data, now):
         pending = left
     else:
         # A turn started or ended. Only background subagents carry on across
-        # that; Stop lists the ones still running.
+        # that; Stop lists the ones still running, StopFailure doesn't.
         if event == "Stop":
             tasks = stdin_data.get("background_tasks") or []
             alive = {t.get("id") for t in tasks if isinstance(t, dict)}
-        elif event == "UserPromptSubmit" or stdin_data.get("source") == "compact":
+        elif event in ("UserPromptSubmit", "StopFailure") or stdin_data.get("source") == "compact":
             alive = {c.get("agent") for c in open_tools + pending}
         else:
             alive = set()
@@ -1155,7 +1155,7 @@ def update_status(status, summary=None, stdin_data=None):
                     session["summary"] = "Processing..."
                 elif status == "waiting":
                     session["summary"] = "Needs permission"
-                elif status == "done" and session.get("summary") in (None, "Processing...", "Needs permission"):
+                elif status in ("done", "failed") and session.get("summary") in (None, "Processing...", "Needs permission"):
                     session["summary"] = "Finished"
 
             sessions[session_key] = session

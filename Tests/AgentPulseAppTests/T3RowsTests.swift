@@ -295,6 +295,32 @@ struct T3RowsTests {
         }
     }
 
+    @Test("A turn ended by an API error shows as failed and alerts, in Terminal and in T3")
+    func apiError() async throws {
+        try await withWorld { world in
+            try world.setThread("a", finished("Title a"))
+            try world.startClaude("s", thread: "a")
+            try world.startClaude("terminal")
+            try await world.wait("T3's title") { world.row("a")?.summary == "Title a" }
+            for (session, thread, body) in [("s", "a", "Title a"), ("terminal", nil, "Refactor the parser")] as [(String, String?, String)] {
+                try world.hook("UserPromptSubmit", "running", session: session, thread: thread, ["prompt": "Refactor the parser"])
+                try await world.wait("running") { world.store.sessions[session]?.status == "running" }
+                world.forgetAlerts()
+                // As sent by Claude Code 2.1.358
+                try world.hook("StopFailure", "failed", session: session, thread: thread,
+                               ["error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"])
+                try await world.wait("failed") { world.store.rows[session]?.status == "failed" }
+                #expect(world.alerts == ["Claude Failed: sample | \(body)"])
+            }
+            try await world.pass(seconds: 3)
+            #expect(world.store.rows["s"]?.status == "failed")
+            let clearable = clearableRows(world.store.rows, sessions: world.store.sessions)
+            #expect(Set(clearable) == ["s", "terminal"])
+            try world.hook("UserPromptSubmit", "running", session: "terminal", ["prompt": "Once more please"])
+            try await world.wait("running again") { world.store.rows["terminal"]?.status == "running" }
+        }
+    }
+
     // MARK: - Rules
 
     @Test("With T3 closed, rows stay without a status and nothing is written for them")

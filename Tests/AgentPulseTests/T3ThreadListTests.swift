@@ -188,6 +188,8 @@ struct T3ThreadListTests {
         #expect(liveRow("running", thread("a", status: t3))?.status == whileRunning)
         #expect(liveRow("done", thread("a", status: t3))?.status == whileDone)
         #expect(liveRow("waiting", thread("a", status: t3))?.status == "waiting")
+        // Claude said so itself, so only the next message replaces it
+        #expect(liveRow("failed", thread("a", status: t3))?.status == (whileDone == "starting" ? "starting" : "failed"))
     }
 
     @Test("An answer T3 was asked for too early doesn't change a live row")
@@ -228,11 +230,11 @@ struct T3ThreadListTests {
                         thread("c", status: "failed"), thread("kept"))
         let sessions = ["failed": session("done", thread: "a"), "starting": session("done", thread: "b"),
                         "busy": session("running", thread: "c"), "terminal": session("done"),
-                        "waiting": session("waiting")]
+                        "waiting": session("waiting"), "terminal failed": session("failed")]
         let rows = rowsWithT3Threads(sessions: sessions, list: list, askedAt: ["P": 3])
         #expect(rows["busy"]?.status == "failed")
         #expect(rows["t3:kept"] != nil)
-        #expect(Set(clearableRows(rows, sessions: sessions)) == ["failed", "terminal"])
+        #expect(Set(clearableRows(rows, sessions: sessions)) == ["failed", "terminal", "terminal failed"])
     }
 
     @Test("A live thread that needs the user isn't shown as finished")

@@ -176,6 +176,7 @@ struct DisplayLabelsTests {
     func alerts() {
         #expect(alert("waiting", from: "running") == SessionAlert(title: "Claude Waiting: p", body: "Fix the bug", sound: "Tink"))
         #expect(alert("done", from: "waiting") == SessionAlert(title: "Claude Done: p", body: "Fix the bug", sound: "Pop"))
+        #expect(alert("failed", from: "running") == SessionAlert(title: "Claude Failed: p", body: "Fix the bug", sound: "Pop"))
         #expect(alert("done", from: nil, summary: nil)?.body == "Finished")
         #expect(alert("waiting", from: nil, summary: nil)?.body == "Needs your permission")
         #expect(alert("done", from: "done") == nil)

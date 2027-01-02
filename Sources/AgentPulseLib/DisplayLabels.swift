@@ -110,6 +110,8 @@ public func sessionAlert(for session: Session, oldStatus: String?, t3Title: Stri
                             sound: settings.waitingSound)
     case "done":
         return SessionAlert(title: "Claude Done: \(session.name)", body: body ?? "Finished", sound: settings.doneSound)
+    case "failed":
+        return SessionAlert(title: "Claude Failed: \(session.name)", body: body ?? "Stopped by an error", sound: settings.doneSound)
     default:
         return nil
     }
