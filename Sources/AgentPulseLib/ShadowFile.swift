@@ -44,7 +44,7 @@ public struct ShadowFile: Sendable {
     public func clear() {
         removeEnded(nil)
         withFileLock(lockPath) {
-            for copy in damagedCopies(of: path) { try? FileManager.default.removeItem(atPath: copy) }
+            for copy in copies(of: path, .damaged) { try? FileManager.default.removeItem(atPath: copy) }
         }
     }
 
@@ -98,7 +98,7 @@ public struct ShadowFile: Sendable {
             let new = change(old)
             guard !NSDictionary(dictionary: old).isEqual(to: new),
                   let data = try? JSONSerialization.data(withJSONObject: new, options: .prettyPrinted) else { return }
-            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            _ = replacePrivately(path, with: data)
         }
     }
 }

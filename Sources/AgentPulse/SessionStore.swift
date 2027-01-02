@@ -400,19 +400,12 @@ final class SessionStore {
     // MARK: - Private
 
     private func checkForFileChanges() {
-        guard FileManager.default.fileExists(atPath: Constants.statusFile) else { return }
-        do {
-            let attrs = try FileManager.default.attributesOfItem(atPath: Constants.statusFile)
-            let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            if mtime != lastMtime {
-                // Not read yet: try again next second
-                guard loadStatus() else { return }
-                lastMtime = mtime
-                checkPendingPermissions()
-                delegate?.sessionStoreDidUpdate()
-            }
-        } catch {
-            // Ignore
-        }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: Constants.statusFile)
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970
+        guard StatusFileStore.needsLoad(modified: modified, lastLoaded: lastMtime, hasLoaded: hasLoaded),
+              loadStatus() else { return }  // not read yet: try again next second
+        lastMtime = modified ?? 0
+        checkPendingPermissions()
+        delegate?.sessionStoreDidUpdate()
     }
 }

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 STATUS_FILE = os.path.expanduser("~/.claude/session-status.json")
 HISTORY_FILE = os.path.expanduser("~/.claude/session-history.json")
@@ -149,6 +149,26 @@ def release_symbol(data, session_key):
 MAX_DAMAGED_COPIES = 3
 
 
+def _create_private(path):
+    """Open a new file that only the user can read, replacing any old one.
+
+    Private from the start: tightened afterwards, someone could have opened it.
+    """
+    with suppress(FileNotFoundError):
+        os.unlink(path)
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+
+
+def _copy_private(path, copy):
+    try:
+        with open(path, "rb") as source, _create_private(copy) as target:
+            shutil.copyfileobj(source, target)
+    except OSError:
+        if os.path.exists(copy):  # a partial copy, if the disk is full
+            os.remove(copy)
+        raise
+
+
 def set_aside(path):
     """Copy a damaged file to `<path>.damaged-<time>` before it is replaced.
 
@@ -167,12 +187,7 @@ def set_aside(path):
         while os.path.exists(copy):
             copy = f"{first}-{n}"
             n += 1
-        try:
-            shutil.copy2(path, copy)
-        except OSError:
-            if os.path.exists(copy):  # a partial copy, if the disk is full
-                os.remove(copy)
-            raise
+        _copy_private(path, copy)
         for old in (copies + [copy])[:-MAX_DAMAGED_COPIES]:
             os.remove(old)
 
@@ -230,14 +245,12 @@ def load_status():
     return (data, True) if readable else (empty, False)
 
 
-def _write_json(path, data, indent, private=True):
-    """Replace a JSON file in one step. Private: readable only by the user."""
+def _write_json(path, data, indent):
+    """Replace a JSON file in one step. Only the user can read it."""
     text = repair_json(json.dumps(data, indent=indent))
     tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        if private:
-            os.fchmod(f.fileno(), 0o600)
-        f.write(text)
+    with _create_private(tmp) as f:
+        f.write(text.encode())
     os.replace(tmp, path)
 
 
@@ -319,7 +332,7 @@ def load_history():
     if not isinstance(items, list) or len(entries) != len(items):
         copy = f"{HISTORY_FILE}.damaged-{int(time.time())}"
         if not os.path.exists(copy):
-            shutil.copy2(HISTORY_FILE, copy)
+            _copy_private(HISTORY_FILE, copy)
     return entries
 
 
@@ -637,13 +650,43 @@ def _is_synthetic(model):
     return not model or model.startswith("<")
 
 
+def _count(usage, key):
+    """A token count, or 0 if it is empty or not a sensible number."""
+    value = usage.get(key)
+    return value if type(value) is int and 0 <= value < 2 ** 63 else 0
+
+
+def _context_tokens(usage):
+    return sum(_count(usage, key) for key in
+               ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+
+
+def _real_turn(line):
+    """(model, usage) from a transcript line, or None if it isn't a real turn.
+
+    Claude Code owns the format, so any shape must be expected: an error here
+    would lose the whole hook event.
+    """
+    try:
+        item = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    message = item.get("message") if isinstance(item, dict) and item.get("type") == "assistant" else None
+    if not isinstance(message, dict):
+        return None
+    model, usage = message.get("model"), message.get("usage")
+    if not isinstance(model, str) or _is_synthetic(model) or not isinstance(usage, dict) or not usage:
+        return None
+    return model, usage
+
+
 def _cost_of_turn(usage, model_id):
     ip, op, cw, cr = MODEL_PRICING[_pricing_key(model_id)]
     return (
-        usage.get("input_tokens", 0) * ip
-        + usage.get("output_tokens", 0) * op
-        + usage.get("cache_creation_input_tokens", 0) * cw
-        + usage.get("cache_read_input_tokens", 0) * cr
+        _count(usage, "input_tokens") * ip
+        + _count(usage, "output_tokens") * op
+        + _count(usage, "cache_creation_input_tokens") * cw
+        + _count(usage, "cache_read_input_tokens") * cr
     ) / 1_000_000
 
 
@@ -663,26 +706,14 @@ def compute_final_metrics(session_id):
     latest_model = None
     turns = 0
     try:
-        with open(path, "r") as f:
+        with open(path, "rb") as f:
             for line in f:
-                try:
-                    d = json.loads(line)
-                except (json.JSONDecodeError, ValueError):
+                turn = _real_turn(line)
+                if turn is None:
                     continue
-                if d.get("type") != "assistant":
-                    continue
-                msg = d.get("message") or {}
-                usage = msg.get("usage")
-                if not usage:
-                    continue
-                model = msg.get("model")
-                if _is_synthetic(model):
-                    continue
-                total_cost += _cost_of_turn(usage, model)
-                latest_tokens = (usage.get("input_tokens", 0)
-                                 + usage.get("cache_creation_input_tokens", 0)
-                                 + usage.get("cache_read_input_tokens", 0))
-                latest_model = model
+                latest_model, usage = turn
+                total_cost += _cost_of_turn(usage, latest_model)
+                latest_tokens = _context_tokens(usage)
                 turns += 1
     except OSError:
         return None
@@ -770,23 +801,10 @@ def compute_context_pct(session_id, session_data):
     latest_tokens = None
     latest_model = None
     for raw in lines:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            d = json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
-            continue
-        if d.get("type") != "assistant":
-            continue
-        msg = d.get("message") or {}
-        usage = msg.get("usage")
-        if not usage or _is_synthetic(msg.get("model")):
-            continue
-        latest_tokens = (usage.get("input_tokens", 0)
-                         + usage.get("cache_creation_input_tokens", 0)
-                         + usage.get("cache_read_input_tokens", 0))
-        latest_model = msg.get("model")
+        turn = _real_turn(raw)
+        if turn is not None:
+            latest_model, usage = turn
+            latest_tokens = _context_tokens(usage)
 
     if latest_tokens is None:
         return None
@@ -1176,7 +1194,7 @@ def update_status(status, summary=None, stdin_data=None):
         data["sessions"] = sessions
 
         if can_save:
-            _write_json(STATUS_FILE, data, 2, private=False)
+            _write_json(STATUS_FILE, data, 2)
         else:
             print("AgentPulse: status file can't be read, left for the app to repair", file=sys.stderr)
 

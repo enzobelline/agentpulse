@@ -71,7 +71,11 @@ public struct HistoryFile: Sendable {
             if current.isDamaged {
                 let copy = "\(path).damaged-\(Int(Date().timeIntervalSince1970))"
                 if !FileManager.default.fileExists(atPath: copy) {
-                    guard (try? FileManager.default.copyItem(atPath: path, toPath: copy)) != nil else { return false }
+                    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+                    guard writePrivately(data, to: copy) else {
+                        try? FileManager.default.removeItem(atPath: copy)  // a partial copy, if the disk is full
+                        return false
+                    }
                 }
             }
             return write(change(current.entries))
@@ -97,6 +101,6 @@ public struct HistoryFile: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(entries) else { return false }
-        return (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+        return replacePrivately(path, with: data)
     }
 }

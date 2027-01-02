@@ -271,7 +271,7 @@ Double-clicking a history entry opens its T3 thread if it has one. Otherwise it 
 
 Text cut in the middle of an emoji leaves half a character (a lone surrogate, such as `\ud83d`). Python's `json` accepts it; Swift then rejects the status and shadow files whole, and drops the history entry. Both sides therefore replace it, and bytes that aren't UTF-8, with U+FFFD: `repair_json` in Python on the hook's input, on every file it reads and on everything it writes, and `repairedJSON` in AgentPulseLib on every one of these files it reads. Keep the two in step. They work on JSON text, not parsed values, so no field can be missed.
 
-Neither side replaces a file it couldn't read with an empty one. A missing file is different: starting empty is right.
+Neither side replaces a file it couldn't read with an empty one. A missing file is different: starting empty is right, because deleting the status file is how to reset AgentPulse.
 
 | `session-status.json` | App (`StatusFileStore`) | Hook (`load_status`) |
 |---|---|---|
@@ -281,6 +281,8 @@ Neither side replaces a file it couldn't read with an empty one. A missing file 
 
 - **Only the app repairs a damaged status file**, because the hook has no memory of the settings. If the app isn't running, the file waits until it starts. The app also saves the file once at startup, because Swift accepts some JSON that Python rejects, such as a trailing comma left by a hand edit.
 - **Backup:** `session-status.json.backup` is written only by the app, and only from a version it read or saved without damage: at once when settings, pins or names change, otherwise at most once a minute, and on quit. If it exists but can't be opened, the repair waits, so it is never replaced by something worse. It holds sessions as well as settings, because loading drops pins whose session isn't listed. Restored sessions that have since ended are removed by the reaper.
+- **Deleted status file:** before the app replaces the backup, it renames the old one to `session-status.json.backup.before-reset-<time>`. Usually a hook recreates the file first, so the app also treats a file without settings as a fresh start: only the hook leaves them out. A backup without any choices by the user isn't kept, so it can't push out a good one. The newest three are kept, and `uninstall.sh` deletes them. Renaming works even when the disk is full or the backup can't be read.
+- **Private files:** these files hold prompts, so both sides create them, their temporary files and their copies with mode 0600 (`writePrivately` in AgentPulseLib, `_create_private` in Python), rather than tightening them afterwards. At startup the app tightens status and history files left by earlier versions.
 - **Copies** are named `<file>.damaged-<time>`. For the status and shadow files, an identical copy is never made twice and only the newest three are kept.
 - **Shadow file:** the hook copies a damaged one aside, then starts again with the entries that read. The app never writes one it can't read.
 

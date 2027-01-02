@@ -222,6 +222,7 @@ class DamagedShadowFileTests(DamagedFileCase):
         self.fire("Stop")
         copy, = self.copies(us.SHADOW_FILE)
         self.assertEqual(self.raw(copy), b'{"old": {"summ')
+        self.assertEqual(os.stat(copy).st_mode & 0o777, 0o600)
         self.assertEqual(list(self.load(us.SHADOW_FILE)), ["s"])
 
     def test_readable_entries_survive_a_damaged_one(self):
@@ -255,9 +256,9 @@ class DamagedShadowFileTests(DamagedFileCase):
 
         self.write(us.SHADOW_FILE, b'{"old')
         def disk_full(source, copy):
-            self.write(copy, b"{")
+            copy.write(b"{")
             raise OSError("disk full")
-        with patch.object(us.shutil, "copy2", disk_full):
+        with patch.object(us.shutil, "copyfileobj", disk_full):
             self.assertEqual(self.fire("SessionStart"), "running")
         self.assertEqual(self.copies(us.SHADOW_FILE), [])  # no partial copy
         self.assertEqual(self.raw(us.SHADOW_FILE), b'{"old')

@@ -341,6 +341,12 @@ class ComputeContextPctTests(unittest.TestCase):
         self.assertAlmostEqual(pct, 50.0, places=1)
         self.assertEqual(session["context_window_size"], 1_000_000)
 
+    def test_empty_count_is_zero(self):
+        _write_jsonl_for("sess-null", [
+            _assistant_line("claude-fable-5", input_t=None, cache_r=500_000),
+        ], self._project)
+        self.assertEqual(update_status.compute_context_pct("sess-null", {}), 50.0)
+
     def test_only_synthetic_lines_returns_none(self):
         sid = "sess-only-synth"
         _write_jsonl_for(sid, [
@@ -395,6 +401,15 @@ class ComputeFinalMetricsTests(unittest.TestCase):
         self.assertEqual(result["turn_count"], 2)
         self.assertGreater(result["final_cost"], 0)
         self.assertIsNotNone(result["final_context_pct"])
+
+    def test_empty_count_keeps_the_rest(self):
+        _write_jsonl_for("sess-null", [
+            _assistant_line("claude-opus-4-7", input_t=1000),
+            _assistant_line("claude-opus-4-7", input_t=None, out_t=None, cache_r=100_000),
+        ], self._project)
+        result = update_status.compute_final_metrics("sess-null")
+        self.assertEqual((result["turn_count"], result["final_context_pct"]), (2, 10.0))
+        self.assertGreater(result["final_cost"], 0)
 
     def test_turn_count_matches_assistant_lines(self):
         sid = "sess-count"

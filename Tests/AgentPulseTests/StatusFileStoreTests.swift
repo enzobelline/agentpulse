@@ -10,10 +10,12 @@ struct StatusFileStoreTests {
     private final class Fixture {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var time = Date(timeIntervalSince1970: 1_000_000)
-        var url: URL { folder.appendingPathComponent("session-status.json") }
-        var backup: URL { folder.appendingPathComponent("session-status.json.backup") }
+        let name: String
+        var url: URL { folder.appendingPathComponent(name) }
+        var backup: URL { folder.appendingPathComponent(name + ".backup") }
 
-        init(_ contents: String? = nil) throws {
+        init(_ contents: String? = nil, name: String = "session-status.json") throws {
+            self.name = name
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if let contents { try write(contents) }
         }
@@ -27,6 +29,19 @@ struct StatusFileStoreTests {
         func text() throws -> String { try String(contentsOf: url, encoding: .utf8) }
         func copies() throws -> [String] {
             try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".damaged-") }.sorted()
+        }
+        /// The backups kept because the status file was started afresh.
+        func keptBackups() throws -> [StatusFile] {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                .filter { $0.contains(".backup.before-reset-") }.sorted()
+                .map { try JSONDecoder().decode(StatusFile.self, from: Data(contentsOf: folder.appendingPathComponent($0))) }
+        }
+        /// Names of the files, other than the lock, that other accounts can read.
+        func readableByOthers() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).filter {
+                let mode = try FileManager.default.attributesOfItem(atPath: folder.path + "/" + $0)[.posixPermissions] as? Int
+                return $0 != "lock" && (mode ?? 0) & 0o077 != 0
+            }.sorted()
         }
         func copyTexts() throws -> [String] {
             try copies().map { try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }
@@ -229,6 +244,29 @@ struct StatusFileStoreTests {
         #expect(store.load()?.sessions.count == 2)
     }
 
+    @Test("Without a copy the damaged file isn't overwritten, even if it could be")
+    func noCopyNoOverwrite() throws {
+        // Only the copy's name is too long for the disk
+        let fixture = try Fixture(Self.json(), name: String(repeating: "x", count: 240))
+        let store = fixture.store()
+        #expect(pinB(store))
+        try fixture.write("{\"sess")
+        #expect(store.load() == nil)
+        #expect(!pinB(store))
+        #expect(try fixture.text() == "{\"sess")
+        #expect(try fixture.copies().isEmpty)
+    }
+
+    @Test("A missing required value comes from the backup")
+    func missingRequiredValue() throws {
+        let fixture = try Fixture(Self.json())
+        _ = fixture.store().load()
+        try fixture.write(#"{"sessions":{"b":{"name":"b","updated_at":9,"symbol":"●"}},"settings":{}}"#)
+        let loaded = try #require(fixture.store().load())
+        #expect(loaded.sessions["b"]?.status == "running")
+        #expect(loaded.sessions["b"]?.updatedAt == 9)
+    }
+
     @Test("Copies don't pile up, and none is made twice")
     func copiesAreLimited() throws {
         let fixture = try Fixture(Self.json())
@@ -281,6 +319,140 @@ struct StatusFileStoreTests {
             fixture.time += 100
             #expect(fixture.store().load()?.settings.pinnedSessions == ["a"])
         }
+    }
+
+    // MARK: Started afresh
+
+    /// What the hook writes when there is no status file.
+    private static let fromHook = #"{"sessions":{"c":{"name":"c","status":"done","updated_at":3}},"settings":{}}"#
+
+    @Test("If the status file is deleted, the old backup is kept", arguments: [false, true], [false, true])
+    func backupKeptAfterDeletion(hookWritesFirst: Bool, appKeptRunning: Bool) throws {
+        let fixture = try Fixture(Self.json())
+        var store = fixture.store()
+        _ = store.load()
+        try FileManager.default.removeItem(at: fixture.url)
+        if !appKeptRunning { store = fixture.store() }
+        if hookWritesFirst { try fixture.write(Self.fromHook) }
+        _ = store.load()
+        #expect(pinB(store))
+        // Still a fresh start, not a restore
+        #expect(store.load()?.settings.waitingSound == "Purr")
+        #expect(store.load()?.sessions["a"] == nil)
+        let kept = try fixture.keptBackups()
+        #expect(kept.map(\.settings.waitingSound) == ["Pop"])
+        #expect(kept.first?.sessions["a"]?.displayName == "Größe 😀")
+        #expect(try fixture.readableByOthers().isEmpty)
+    }
+
+    @Test("Hooks that carry on with a fresh file don't push out the kept backup")
+    func keptBackupIsNotPushedOut() throws {
+        let fixture = try Fixture(Self.json())
+        let store = fixture.store()
+        _ = store.load()
+        for i in 1...6 {  // the hook restores names, so these backups look worth keeping too
+            try fixture.write(Self.fromHook.replacingOccurrences(of: #""name":"c""#, with: #""name":"c","display_name":"\#(i)""#))
+            _ = store.load()
+            fixture.time += 100
+        }
+        #expect(try fixture.keptBackups().map(\.settings.waitingSound) == ["Pop"])
+    }
+
+    @Test("Only the newest three are kept, and never one without the user's choices")
+    func keptBackupsAreLimited() throws {
+        let fixture = try Fixture()
+        for sound in ["Tink", "Pop", nil, "Bottle", "Ping"] {
+            let store = fixture.store()
+            store.update { file in
+                file.settings.firstRunComplete = true
+                if let sound { file.settings.waitingSound = sound }
+                return true
+            }
+            try FileManager.default.removeItem(at: fixture.url)
+            fixture.time += 100
+        }
+        fixture.store().update { _ in true }
+        #expect(try fixture.keptBackups().map(\.settings.waitingSound) == ["Pop", "Bottle", "Ping"])
+    }
+
+    @Test("A backup that can't be kept isn't overwritten")
+    func backupThatCannotBeKept() throws {
+        // Only the kept copy's name is too long for the disk
+        let fixture = try Fixture(Self.json(), name: String(repeating: "x", count: 235))
+        _ = fixture.store().load()
+        try FileManager.default.removeItem(at: fixture.url)
+        #expect(pinB(fixture.store()))
+        let backup = try JSONDecoder().decode(StatusFile.self, from: Data(contentsOf: fixture.backup))
+        #expect(backup.settings.waitingSound == "Pop")
+    }
+
+    @Test("A backup that can't be read is kept too, and outlives a restart", arguments: [nil, "{\"settings\":{\"waiting_sound\":7"])
+    func unreadableBackupIsKept(damage: String?) throws {
+        let fixture = try Fixture(Self.json())
+        _ = fixture.store().load()
+        if let damage { try Data(damage.utf8).write(to: fixture.backup) }
+        let old = try Data(contentsOf: fixture.backup)
+        try FileManager.default.removeItem(at: fixture.url)
+        // Nil: it holds good settings, but can't be opened for now
+        if damage == nil { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.backup.path) }
+        for _ in 0..<2 {
+            #expect(pinB(fixture.store()))
+            fixture.time += 100
+        }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path).filter { $0.contains(".before-reset-") }
+        let path = fixture.folder.path + "/" + (try #require(kept.first))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        #expect(FileManager.default.contents(atPath: path) == old)
+    }
+
+    // MARK: Privacy
+
+    @Test("Other accounts can't read the status file, its backup or its copies")
+    func filesArePrivate() throws {
+        let fixture = try Fixture("{\"sess")
+        // Left by an interrupted write
+        try Data().write(to: fixture.url.appendingPathExtension("tmp"))
+        #expect(try fixture.readableByOthers().count == 2)
+        #expect(pinB(fixture.store()))
+        #expect(try fixture.copies().count == 1)
+        #expect(try fixture.readableByOthers().isEmpty)
+    }
+
+    @Test("Files left readable by earlier versions are tightened, and nothing else is touched")
+    func oldFilesAreTightened() throws {
+        let fixture = try Fixture(Self.json())
+        for name in ["session-status.json.damaged-1", "settings.json"] {
+            try Data().write(to: fixture.folder.appendingPathComponent(name))
+        }
+        try FileManager.default.createSymbolicLink(
+            atPath: fixture.url.path + ".link", withDestinationPath: fixture.folder.path + "/settings.json")
+        makePrivate(filesNamedAfter: fixture.url.path)
+        #expect(try fixture.readableByOthers() == ["session-status.json.link", "settings.json"])
+        #expect(try fixture.text() == Self.json())
+    }
+
+    @Test("A partial copy is removed when the disk is full")
+    func partialCopy() throws {
+        let fixture = try Fixture("{\"sess")
+        let copied = setAside(fixture.url.path, .damaged, now: fixture.time) { copy in
+            _ = writePrivately(Data("{".utf8), to: copy)
+            return false
+        }
+        #expect(!copied)
+        #expect(try fixture.copies().isEmpty)
+    }
+
+    // MARK: When to load
+
+    @Test("The app loads when the file changes, or is deleted before it could be read")
+    func whenToLoad() {
+        func needsLoad(_ modified: Double?, _ hasLoaded: Bool) -> Bool {
+            StatusFileStore.needsLoad(modified: modified, lastLoaded: 5, hasLoaded: hasLoaded)
+        }
+        #expect(needsLoad(6, true))
+        #expect(!needsLoad(5, true))
+        #expect(needsLoad(nil, false))
+        #expect(!needsLoad(nil, true))
     }
 
     // MARK: With the real hook
