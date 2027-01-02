@@ -61,6 +61,9 @@ public struct T3Thread: Codable, Equatable, Sendable {
         snoozedUntil = read(.snoozedUntil, or: nil)
     }
 
+    /// Whether the newest run hasn't really begun yet.
+    var isAboutToRun: Bool { rowStatus(forT3Status: status) == "starting" }
+
     /// Goes by the time too, so a thread returns on time if T3 isn't asked.
     func isSnoozed(now: TimeInterval) -> Bool {
         snoozed && snoozedUntil.flatMap(t3Time).map { now < $0 } ?? true

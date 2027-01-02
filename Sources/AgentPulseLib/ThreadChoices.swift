@@ -10,6 +10,8 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
         var at: TimeInterval
         /// The thread's newest run back then, as far as T3's list knew.
         var run: String?
+        /// Whether that run has been seen to be about to start.
+        var isPending: Bool?
     }
 
     struct Choice: Codable, Equatable, Sendable {
@@ -17,11 +19,21 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
         /// "" if the user removed the name. Nil if they never chose one here.
         var name: String?
         var dismissed: Dismissal?
+
+        init() {}
+
+        /// One odd field doesn't cost the others.
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            isPinned = (try? fields.decodeIfPresent(Bool.self, forKey: .isPinned)) ?? nil
+            name = (try? fields.decodeIfPresent(String.self, forKey: .name)) ?? nil
+            dismissed = (try? fields.decodeIfPresent(Dismissal.self, forKey: .dismissed)) ?? nil
+        }
     }
 
     var threads: [String: Choice] = [:]
-    /// The focused thread. Only one row can have the focus, so this is nil
-    /// while a Terminal session has it.
+    /// The focused thread. Only one row can have the focus: if a Terminal
+    /// session has it too, that is the newer choice, and this couldn't be saved.
     public internal(set) var focused: String?
 
     public init() {}
@@ -51,7 +63,8 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
 
     /// Hides a thread until its next run. It keeps its pin and name.
     public mutating func dismiss(_ thread: T3Thread, now: TimeInterval) {
-        threads[thread.threadId, default: Choice()].dismissed = Dismissal(at: now, run: thread.latestRunId)
+        threads[thread.threadId, default: Choice()].dismissed = Dismissal(
+            at: now, run: thread.latestRunId, isPending: thread.isAboutToRun ? true : nil)
         if focused == thread.threadId { focused = nil }
     }
 
@@ -64,15 +77,18 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
         for thread in list {
             if thread.settled, focused == thread.threadId { focused = nil }
             guard let dismissed = threads[thread.threadId]?.dismissed else { continue }
-            let hasNewRun: Bool
-            if let activity = activity[thread.threadId] {
-                hasNewRun = (activity.startedAt ?? 0) > dismissed.at
-            } else {
-                // A queued message is the newest run too, but doesn't run yet
-                hasNewRun = !outOfDate.contains(thread.projectId) && thread.status != "queued"
-                    && thread.latestRunId != nil && thread.latestRunId != dismissed.run
+            let activity = activity[thread.threadId]
+            if let startedAt = activity?.startedAt {
+                if startedAt > dismissed.at { threads[thread.threadId]?.dismissed = nil }
+            } else if activity != nil || !outOfDate.contains(thread.projectId), let run = thread.latestRunId {
+                // The newest run can be a queued message, which is the next
+                // run, but only once it starts
+                if thread.isAboutToRun {
+                    threads[thread.threadId]?.dismissed?.isPending = true
+                } else if run != dismissed.run || dismissed.isPending == true {
+                    threads[thread.threadId]?.dismissed = nil
+                }
             }
-            if hasNewRun { threads[thread.threadId]?.dismissed = nil }
         }
     }
 
@@ -106,6 +122,7 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
                 threads[thread, default: Choice()].name = sessionName
             }
         }
+        if file.settings.championSession != nil { focused = nil }
         return changed
     }
 }
@@ -133,7 +150,8 @@ public func pinnedRowKeys(_ rows: [String: Session], settings: Settings, choices
 
 /// Key of the focused row, if it is in the list.
 public func focusedRowKey(_ rows: [String: Session], settings: Settings, choices: ThreadChoices) -> String? {
-    guard let thread = choices.focused else { return settings.championSession }
+    if let session = settings.championSession { return session }
+    guard let thread = choices.focused else { return nil }
     return rows.filter { $0.value.t3Thread == thread }.keys.min()
 }
 
@@ -147,7 +165,8 @@ public struct ThreadChoicesFile: Sendable {
     public init(path: String) { self.path = path }
 
     /// Nil if there is a file that can't be opened or set aside for now: what
-    /// it holds mustn't be replaced. A damaged one is copied aside.
+    /// it holds mustn't be replaced. It is set aside if any of it can't be kept,
+    /// because the next save leaves that out.
     public func load() -> ThreadChoices? {
         let data: Data
         do {
@@ -157,8 +176,12 @@ public struct ThreadChoicesFile: Sendable {
         } catch {
             return nil
         }
-        if let choices = try? JSONDecoder().decode(ThreadChoices.self, from: data) { return choices }
-        return data.isEmpty || setAside(path, .damaged, now: Date()) ? ThreadChoices() : nil
+        let choices = (try? JSONDecoder().decode(ThreadChoices.self, from: data)) ?? ThreadChoices()
+        func contents(_ data: Data?) -> NSDictionary? {
+            data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? NSDictionary
+        }
+        let isWhole = contents(data).map { $0 == contents(try? JSONEncoder().encode(choices)) } ?? false
+        return data.isEmpty || isWhole || setAside(path, .damaged, now: Date()) ? choices : nil
     }
 
     public func save(_ choices: ThreadChoices) -> Bool {

@@ -153,7 +153,7 @@ struct PopoverContentView: View {
                                         // Trim + cap at 40 chars to prevent runaway input
                                         // (stray keystrokes after the field gets focus-stuck).
                                         let clean = String(newName.trimmingCharacters(in: .whitespaces).prefix(40))
-                                        store.renameSession(key, displayName: clean.isEmpty ? nil : clean)
+                                        store.renameSession(key, thread: session.t3Thread, displayName: clean.isEmpty ? nil : clean)
                                         editingSessionId = nil
                                     },
                                     onCancelEdit: { editingSessionId = nil },
@@ -581,11 +581,11 @@ struct SessionRowView: View {
         Divider()
 
         Button(focusMenuLabel) {
-            actions.toggleChampion(key: key)
+            actions.store.setChampion(isChampion ? nil : key, thread: isChampion ? nil : session.t3Thread)
         }
 
         Button(isPinned ? "Unpin" : "Pin") {
-            actions.togglePin(key: key)
+            actions.store.togglePin(key, thread: session.t3Thread)
         }
 
         Button("Rename") {
@@ -620,7 +620,7 @@ struct SessionRowView: View {
         Divider()
 
         Button("Dismiss") {
-            actions.dismissSession(key: key)
+            actions.store.dismiss(key, thread: session.t3Thread)
         }
     }
 

@@ -63,7 +63,7 @@ Sessions needing attention (waiting/done) float to the top.
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
 - **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)
 - **Project Grouping** — sessions grouped by directory when multiple projects are active
-- **One-Click Worktree** — create a sibling git worktree from any session's submenu
+- **One-Click Worktree** — create a sibling git worktree from any Terminal session's menu
 - **Worktree Lineage** — worktree sessions display as `falcon → myproject`
 - **Pin Sessions** — pin important sessions so they always show
 - **Focus Session** — right-click one session to rank it above everything else in the list and when tiling

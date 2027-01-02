@@ -82,12 +82,8 @@ final class T3ThreadStore {
         return true
     }
 
-    /// Hides a thread until it next runs. Changes nothing in T3. False if T3's
-    /// list doesn't have the thread, so its next run wouldn't be noticed.
-    func dismiss(_ thread: String) -> Bool {
-        guard let thread = list.threads.first(where: { $0.threadId == thread }) else { return false }
-        return changeChoices { $0.dismiss(thread, now: Date().timeIntervalSince1970) }
-    }
+    /// A thread as T3 last described it, if its list has it.
+    func listed(_ thread: String) -> T3Thread? { list.threads.first { $0.threadId == thread } }
 
     // MARK: - Labels
 

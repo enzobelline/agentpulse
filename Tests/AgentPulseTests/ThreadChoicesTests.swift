@@ -77,7 +77,10 @@ struct ThreadChoicesTests {
         #expect(focusedRowKey([:], settings: settings, choices: choices) == "terminal")
         choices.focus("a")
         choices.togglePin("a")
-        #expect(focusedRowKey([:], settings: settings, choices: choices) == nil)
+        // Left over because it couldn't be cleared: the Terminal session is newer
+        #expect(focusedRowKey(rows([:], list(thread())), settings: settings, choices: choices) == "terminal")
+        #expect(focusedRowKey(rows([:], list(thread())), settings: Settings(), choices: choices) == "t3:a")
+        #expect(focusedRowKey([:], settings: Settings(), choices: choices) == nil)
         choices.update([thread()], activity: [:])
         #expect(choices.focused == "a")
         choices.update([thread(settled: true)], activity: [:])
@@ -109,6 +112,7 @@ struct ThreadChoicesTests {
         file.settings.championSession = "terminal"
         let changed3 = choices.sync(with: &file)
         #expect(!changed3)
+        #expect(choices.focused == nil)
     }
 
     @Test("A thread's next session gets its name, and loses one that was removed")
@@ -161,7 +165,7 @@ struct ThreadChoicesTests {
         var choices = ThreadChoices()
         choices.dismiss(thread(status: "running"), now: 500)
         // The same run goes on and ends, and another message is queued
-        for activity in [T3Activity(isActive: true, startedAt: 400), T3Activity(startedAt: 400), T3Activity()] {
+        for activity in [T3Activity(isActive: true, startedAt: 400), T3Activity(startedAt: 400)] {
             choices.update([thread(run: "r2")], activity: ["a": activity])
             #expect(choices.isDismissed("a"))
         }
@@ -181,6 +185,30 @@ struct ThreadChoicesTests {
         #expect(choices.isDismissed("a"))
         choices.update([thread(status: "running", run: "r2")], activity: [:])
         #expect(!choices.isDismissed("a"))
+    }
+
+    @Test("A database that no longer says when runs started leaves it to the list", arguments: [[:], ["a": T3Activity()]])
+    func noStartTimes(activity: [String: T3Activity]) {
+        var choices = ThreadChoices()
+        choices.dismiss(thread(), now: 500)
+        choices.update([thread()], activity: activity)
+        #expect(choices.isDismissed("a"))
+        choices.update([thread(status: "running", run: "r2")], activity: activity)
+        #expect(!choices.isDismissed("a"))
+    }
+
+    @Test("A message that was already queued brings the thread back once it runs")
+    func alreadyQueued() {
+        // Dismissed while only queued, and while an earlier run was going on
+        for status in ["queued", "running"] {
+            var choices = ThreadChoices()
+            choices.dismiss(thread(status: status, run: "r2"), now: 500)
+            choices.update([thread(status: status, run: "r2")], activity: [:])
+            choices.update([thread(status: "starting", run: "r2")], activity: [:])
+            #expect(choices.isDismissed("a"))
+            choices.update([thread(status: "running", run: "r2")], activity: [:])
+            #expect(!choices.isDismissed("a"))
+        }
     }
 
     // MARK: - Snoozing
@@ -231,18 +259,24 @@ struct ThreadChoicesTests {
             choices.dismiss(thread("c"), now: 500)
             #expect(file.save(choices))
             #expect(file.load() == choices)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["choices.json"])
             let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
             #expect(mode == 0o600)
         }
     }
 
-    @Test("An odd entry costs only itself")
+    @Test("An odd field costs only itself, and the original is kept")
     func oddEntry() throws {
-        try withFile(#"{"threads":{"a":{"isPinned":true,"later":1},"b":{"isPinned":"x"}},"focused":7}"#) { file, _ in
+        let json = #"{"threads":{"a":{"isPinned":true,"later":1},"b":{"isPinned":"x","name":"Mine"},"c":5},"focused":7}"#
+        try withFile(json) { file, folder in
             let choices = try #require(file.load())
             #expect(choices.isPinned("a"))
-            #expect(choices.threads.count == 1)
+            #expect(choices.threads["b"]?.name == "Mine")
+            #expect(choices.threads.count == 2)
             #expect(choices.focused == nil)
+            let copies = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".damaged-") }
+            #expect(copies.count == 1)
+            #expect(try String(contentsOf: folder.appendingPathComponent(copies[0]), encoding: .utf8) == json)
         }
     }
 
