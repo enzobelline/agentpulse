@@ -98,7 +98,7 @@ struct PopoverContentView: View {
         let rows = store.rows
         let labels = store.t3Threads.labels(of: rows)
         let grouped = groupSessions(rows, labels: labels)
-        let counts = countStatuses(rows)
+        let counts = statusCounts(rows)
         let clearable = clearableRows(rows, sessions: sessions)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -174,91 +174,96 @@ struct PopoverContentView: View {
             // Footer
             Divider()
 
-            HStack(spacing: 6) {
-                FooterButton(title: "Quit") {
-                    confirmQuit()
+            // On a line of their own if they don't fit, or they would squeeze
+            // the buttons
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    footerButtons(sessions: sessions, clearable: clearable)
+                    Spacer()
+                    footerCounts(counts)
                 }
-
-                if !sessions.isEmpty {
-                    if showSavedConfirmation {
-                        Text("Saved!")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                            .transition(.opacity)
-                    } else {
-                        FooterButton(title: "Save", color: .blue) {
-                            WorkspaceManager.shared.save(sessions: sessions) {
-                                showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: "Saved without window positions")
-                            }
-                            withAnimation { showSavedConfirmation = true }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                withAnimation { showSavedConfirmation = false }
-                            }
-                        }
-                        .transition(.opacity)
-                    }
-
-                    if !clearable.isEmpty {
-                        FooterButton(title: "Clear Done (\(clearable.count))") {
-                            store.removeSessions(clearable)
-                        }
-                    }
-
-                    if actions.hasTileableSessions {
-                        FooterButton(title: "Tile Windows") {
-                            actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
-                                showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
-                                holdOpen?()
-                            }
-                        }
-                    }
-
+                VStack(alignment: .leading, spacing: 4) {
+                    footerCounts(counts)
+                    HStack(spacing: 6) { footerButtons(sessions: sessions, clearable: clearable) }
                 }
-
-                // Outside the sessions check: windows stay arranged after
-                // their sessions end, so the way back must stay too.
-                if let title = layoutState.restoreTitle {
-                    FooterButton(title: title) {
-                        actions.restoreWindowLayout { message in
-                            showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
-                            holdOpen?()
-                        }
-                    }
-                }
-
-                if let tileSummary {
-                    Text(tileSummary)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
-                }
-
-                Spacer()
-
-                if counts.running > 0 {
-                    Text("\(counts.running) running")
-                        .font(.caption2)
-                        .foregroundStyle(.green)
-                }
-                if counts.waiting > 0 {
-                    Text("· \(counts.waiting) waiting")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                if counts.failed > 0 {
-                    Text("· \(counts.failed) failed")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
-                if counts.done > 0 {
-                    Text("· \(counts.done) done")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Footer
+
+    @ViewBuilder
+    private func footerButtons(sessions: [String: Session], clearable: [String]) -> some View {
+        FooterButton(title: "Quit") {
+            confirmQuit()
+        }
+
+        if !sessions.isEmpty {
+            if showSavedConfirmation {
+                Text("Saved!")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .transition(.opacity)
+            } else {
+                FooterButton(title: "Save", color: .blue) {
+                    WorkspaceManager.shared.save(sessions: sessions) {
+                        showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: "Saved without window positions")
+                    }
+                    withAnimation { showSavedConfirmation = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        withAnimation { showSavedConfirmation = false }
+                    }
+                }
+                .transition(.opacity)
+            }
+
+            if !clearable.isEmpty {
+                FooterButton(title: "Clear Done (\(clearable.count))") {
+                    store.removeSessions(clearable)
+                }
+            }
+
+            if actions.hasTileableSessions {
+                FooterButton(title: "Tile Windows") {
+                    actions.tileSessionWindows { tiled, skipped, droppedByCap, errorMessage in
+                        showTileSummary(tiled: tiled, skipped: skipped, droppedByCap: droppedByCap, errorMessage: errorMessage)
+                        holdOpen?()
+                    }
+                }
+            }
+        }
+
+        // Outside the sessions check: windows stay arranged after
+        // their sessions end, so the way back must stay too.
+        if let title = layoutState.restoreTitle {
+            FooterButton(title: title) {
+                actions.restoreWindowLayout { message in
+                    showTileSummary(tiled: 0, skipped: 0, droppedByCap: 0, errorMessage: message)
+                    holdOpen?()
+                }
+            }
+        }
+
+        if let tileSummary {
+            Text(tileSummary)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .transition(.opacity)
+        }
+    }
+
+    private func footerCounts(_ counts: [(status: String, count: Int)]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(counts.enumerated()), id: \.element.status) { index, item in
+                Text("\(index > 0 ? "· " : "")\(item.count) \(item.status)")
+                    .font(.caption2)
+                    .foregroundStyle(footerColor(item.status))
+                    .fixedSize()
+            }
         }
     }
 
@@ -296,7 +301,8 @@ struct PopoverContentView: View {
             sessions.map { $0 },
             pinnedSessions: store.settings.pinnedSessions,
             championSession: store.settings.championSession,
-            labels: labels
+            labels: labels,
+            mayGetLabel: store.t3Threads.rowsAwaitingLabel(sessions)
         )
         var groups: [(directory: String, items: [(key: String, session: Session)])] = []
         var groupIndex: [String: Int] = [:]
@@ -335,6 +341,7 @@ struct PopoverContentView: View {
                 .buttonStyle(.plain)
                 .font(.caption)
                 .foregroundStyle(color)
+                .fixedSize()
                 .onHover { h in if h { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() } }
         }
     }
@@ -363,18 +370,13 @@ struct PopoverContentView: View {
         }
     }
 
-    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, failed: Int, done: Int) {
-        var r = 0, w = 0, f = 0, d = 0
-        for s in sessions.values {
-            switch s.status {
-            case "running": r += 1
-            case "waiting": w += 1
-            case "failed": f += 1
-            case "done": d += 1
-            default: break
-            }
+    private func footerColor(_ status: String) -> Color {
+        switch status {
+        case "starting", "running": return .green
+        case "waiting": return .orange
+        case "failed": return .red
+        default: return .secondary
         }
-        return (r, w, f, d)
     }
 }
 

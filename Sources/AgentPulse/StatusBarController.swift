@@ -166,7 +166,8 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             all.map { $0 },
             pinnedSessions: store.settings.pinnedSessions,
             championSession: store.settings.championSession,
-            labels: labels
+            labels: labels,
+            mayGetLabel: store.t3Threads.rowsAwaitingLabel(rows)
         )
         let pinnedSet = Set(store.settings.pinnedSessions)
         let maxVisible = store.settings.maxVisibleSessions

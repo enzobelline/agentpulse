@@ -285,6 +285,50 @@ struct ThreadLabelsTests {
                              labels: ["x": .failed, "y": .new]) == "2 new")
     }
 
+    @Test("A finished T3 row without a label sorts with the kept ones; Terminal rows stay where they were")
+    func unlabeledOrder() {
+        let rows = ["live": row("done", updatedAt: 5), "stopped": row("stopped", updatedAt: 3),
+                    "t3:new": row("done", updatedAt: 6), "t3:old": row("done", updatedAt: 1),
+                    "run": row("running"), "wait": row("waiting", updatedAt: 9),
+                    "terminal": row("done", updatedAt: 2, thread: nil)]
+        func keys(pinned: [String] = [], focus: String? = nil, mayGetLabel: Set<String> = []) -> [String] {
+            sortedByPriority(rows.map { $0 }, pinnedSessions: pinned, championSession: focus, mayGetLabel: mayGetLabel).map(\.key)
+        }
+        #expect(keys() == ["terminal", "wait", "run", "t3:new", "live", "stopped", "t3:old"])
+        #expect(keys(pinned: ["live"], focus: "stopped").prefix(3) == ["stopped", "live", "terminal"])
+        // Just finished: still among the running ones
+        #expect(keys(mayGetLabel: ["live"]) == ["terminal", "wait", "run", "live", "t3:new", "stopped", "t3:old"])
+    }
+
+    @Test("A row that just finished keeps its place until its label shows, or it turns out to be opened")
+    func awaitingLabel() {
+        func awaiting(_ key: String, _ labels: ThreadLabels, now: TimeInterval, status: String = "done") -> Bool {
+            rowsAwaitingLabel([key: row(status, updatedAt: 200)], labels: labels, now: now) == [key]
+        }
+        // The hook has reported the finish, T3 not yet
+        var labels = ThreadLabels(since: 100)
+        #expect(awaiting("s", labels, now: 200))
+        #expect(awaiting("s", labels, now: 211.9))
+        #expect(!awaiting("s", labels, now: 212))
+        #expect(!awaiting("s", labels, now: 200, status: "running"))
+        // A kept row's time moves for other reasons too, so it doesn't count
+        #expect(!awaiting("t3:a", labels, now: 200))
+        // T3 says it finished a little later than the hook did
+        labels.update([thread()], activity: ["a": finished(at: 205)], now: 206)
+        for key in ["s", "t3:a"] {
+            #expect(awaiting(key, labels, now: 216.9))
+            #expect(!awaiting(key, labels, now: 217))
+        }
+        #expect(labels.label(for: "a", now: 217) == .new)
+        labels.update([thread()], activity: ["a": finished(at: 205, visited: 205)], now: 214)
+        #expect(!awaiting("t3:a", labels, now: 214))
+    }
+
+    @Test("A terminal session never waits for a label")
+    func terminalDoesNotWait() {
+        #expect(rowsAwaitingLabel(["s": row("done", updatedAt: 200, thread: nil)], labels: ThreadLabels(since: 100), now: 200).isEmpty)
+    }
+
     @Test("Labeled rows sort below waiting, above running; focused and pinned stay first")
     func order() {
         let rows = ["focus": row("running"), "pin": row("running"), "wait": row("waiting", updatedAt: 9),

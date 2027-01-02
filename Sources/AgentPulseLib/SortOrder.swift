@@ -9,9 +9,9 @@ import Foundation
 ///   1. Pinned (unless it's the champion, already in tier 0).
 ///   2. Needs-attention: `status == "waiting" || "done"`.
 ///   3. T3 threads labeled "New" or "Failed".
-///   4. Running.
-///   5. T3 threads whose Claude has stopped, latest first, unless they need
-///      the user. They can stay for days, so they mustn't climb.
+///   4. Running, and T3 threads that just finished and may still get a label.
+///   5. Other T3 threads that finished, latest first, whether or not their
+///      Claude is still open. They can stay for days, so they mustn't climb.
 ///
 /// The second component is a timestamp tiebreaker: needs-attention tiers
 /// sort by `updatedAt` (oldest first — longest unanswered climbs); running
@@ -21,12 +21,18 @@ public func sessionSortKey(
     session s: Session,
     pinnedSessions: [String],
     championSession: String? = nil,
-    isLabeled: Bool = false
+    isLabeled: Bool = false,
+    mayGetLabel: Bool = false
 ) -> (Int, TimeInterval) {
     let isChampion = championSession == key
     let isPinned = pinnedSessions.contains(key)
-    if isLabeled, !isChampion, !isPinned { return (3, s.updatedAt) }
-    if isKeptThread(key), isFinished(s.status) || s.status == outOfDateStatus, !isLabeled { return (5, -s.updatedAt) }
+    if !isChampion, !isPinned {
+        if isLabeled { return (3, s.updatedAt) }
+        if mayGetLabel { return (4, s.startedAt ?? s.updatedAt) }
+        if s.t3Thread != nil || isKeptThread(key), isFinished(s.status) || s.status == outOfDateStatus {
+            return (5, -s.updatedAt)
+        }
+    }
     let needsAttention = s.status == "waiting" || isFinished(s.status)
     let tier: Int
     if isChampion {
@@ -47,10 +53,12 @@ public func sortedByPriority(
     _ pairs: [(key: String, value: Session)],
     pinnedSessions: [String],
     championSession: String? = nil,
-    labels: [String: ThreadLabel] = [:]
+    labels: [String: ThreadLabel] = [:],
+    mayGetLabel: Set<String> = []
 ) -> [(key: String, value: Session)] {
-    pairs.sorted {
-        sessionSortKey(key: $0.key, session: $0.value, pinnedSessions: pinnedSessions, championSession: championSession, isLabeled: labels[$0.key] != nil) <
-        sessionSortKey(key: $1.key, session: $1.value, pinnedSessions: pinnedSessions, championSession: championSession, isLabeled: labels[$1.key] != nil)
+    func sortKey(_ pair: (key: String, value: Session)) -> (Int, TimeInterval) {
+        sessionSortKey(key: pair.key, session: pair.value, pinnedSessions: pinnedSessions, championSession: championSession,
+                       isLabeled: labels[pair.key] != nil, mayGetLabel: mayGetLabel.contains(pair.key))
     }
+    return pairs.sorted { sortKey($0) < sortKey($1) }
 }

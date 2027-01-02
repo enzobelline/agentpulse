@@ -153,7 +153,7 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - Kept rows never enter `session-status.json`, so they can't add history entries or alerts. They are cached in `agentpulse-t3-threads.json`.
 - "Needs you" is `waitingForInput`. During an approval prompt `status` stays "running", and it is "waiting" while T3 only watches a pull request.
 - Kept rows show "failed", "stopped" (T3's cancelled and interrupted) and "starting" (preparing, queued and starting). A status AgentPulse doesn't know shows as none.
-- Only `threadId` and `projectId` are required in T3's answer and the saved file. Other fields have defaults, and an entry that can't be read is skipped. If no entry can be read, the answer counts as failed, so rows don't vanish.
+- Only `threadId` and `projectId` are required in T3's answer and the saved file. Other fields have defaults, and an entry that can't be read is skipped. If no entry can be read, the answer counts as failed, so rows don't vanish. It also does if no entry has `settled`, or every old settled thread would come back.
 - A row goes when T3 reports its thread as settled or stops listing it. If T3 is closed or its answer can't be read, rows stay without a status.
 - T3 can't list projects, so AgentPulse asks about folders where it has seen a T3 session, then remembers the project ID. The command runs from `/`, and every answer's project ID is checked: T3 treats an unknown ID as a path, which can match the project in the current folder.
 - Each call costs about 0.5 s of CPU. It runs for every project in the list when the popover opens and every 30 seconds, and for one project 2 seconds after one of its sessions changes. Projects with nothing to show are asked about every 5 minutes. If T3 is closed, one call finds out for all of them.
@@ -173,7 +173,7 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - The format is private to T3. If anything is missing, locked or unreadable, `T3Thread.status` and `latestRunId` have to do: a label then needs the finish to be seen as it happens, and opening the thread in T3 isn't noticed. An answer from the list counts only if T3 was asked at least 2 seconds after the database was last read (`projectsToDistrust`), so one failed read can't bring back older news.
 - The run that finished is the latest one with a finish time, not `latestRunId`, which can already be a queued message. Runs that were undone, or cancelled before they started, don't count.
 - A thread counts as opened if `lastVisitedAt` is at or after the finish, or `opens.openedAt` is after it. `lastVisitedAt` holds the thread's last change as of the visit, so opening an unchanged thread doesn't move it. That is why only `openedAt` ends "Mark as New".
-- T3 notes up to 10 seconds late that the user is watching a thread, so a label appears 12 seconds after the finish.
+- T3 notes up to 10 seconds late that the user is watching a thread, so a label appears 12 seconds after the finish. Until then the row keeps its place among the running ones (`rowsAwaitingLabel`). After that, a finished T3 row without a label sorts at the bottom, even while its Claude is open.
 - Helper threads (`relationshipToParent` is "subagent") get no label. `createdBy` isn't used: threads Claude starts at the user's request also say "agent".
 
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.

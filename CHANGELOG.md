@@ -12,7 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   running ones, and the menu bar counts them, such as "2 new". Opening the
   thread in T3 or AgentPulse, running it again or settling it clears the label.
   Right-click and choose "Mark as New" to bring it back. Only threads that
-  finish after this update get a label.
+  finish after this update get a label. Finished threads without one sort at
+  the bottom, even while their Claude is still open.
 
 ### Security
 - A folder name containing shell syntax, such as `$(command)`, could run that
@@ -49,7 +50,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   just after it stops. A name you set in AgentPulse still comes first.
 - T3 threads that failed, or that you stopped, say so instead of "done" or
   "running", and ones about to run say "starting". While Claude is open this
-  can take about half a minute.
+  can take about half a minute. The footer counts them too.
 - Opening Rename and leaving the suggested text unchanged no longer saves it as
   the session's name.
 - One T3 thread that AgentPulse can't read no longer stops the whole list from

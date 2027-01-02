@@ -26,7 +26,7 @@ if [ -f "$HOME/.claude/session-status.json" ]; then
 fi
 
 rm -f "$HOME/.claude/session-status.json.backup" "$HOME/.claude/session-status.json.backup.before-reset-"*
-rm -f "$HOME/.claude/agentpulse-t3-threads.json"
+rm -f "$HOME/.claude/agentpulse-t3-threads.json" "$HOME/.claude/agentpulse-t3-labels.json"
 
 # ---------- 3. Clean hooks from settings.json ----------
 if [ -f "$CLAUDE_SETTINGS" ]; then
