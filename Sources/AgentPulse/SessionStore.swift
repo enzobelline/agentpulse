@@ -33,6 +33,13 @@ final class SessionStore {
 
     weak var delegate: SessionStoreDelegate?
 
+    /// Shows a session's alert, with or without sound. Tests replace it.
+    @ObservationIgnored var showBanner: (SessionAlert, String, Session, Bool) -> Void = { alert, key, session, withSound in
+        NotificationManager.shared.postNotification(
+            title: alert.title, body: alert.body, key: key, session: session,
+            soundEnabled: withSound, soundName: alert.sound)
+    }
+
     private var dispatchSource: DispatchSourceFileSystemObject?
     private var refreshTimer: Timer?
     private var lastMtime: TimeInterval = 0
@@ -41,6 +48,8 @@ final class SessionStore {
     @ObservationIgnored private var lastPermissionCheck = Date.distantPast
     @ObservationIgnored private var lastLeftoverCheck = Date.distantPast
     @ObservationIgnored private var hasLoaded = false
+    /// Status changes of dismissed threads that haven't been alerted, by session.
+    @ObservationIgnored private var heldAlerts: [String: (status: String, oldStatus: String?)] = [:]
     @ObservationIgnored private let file = StatusFileStore(path: Constants.statusFile, lockPath: Constants.lockFile)
 
     // MARK: - Load
@@ -393,6 +402,7 @@ final class SessionStore {
         recordLeftoverSessions()
         checkPendingPermissions()
         checkT3Threads()
+        sendHeldAlerts()
         file.flushBackup()
         delegate?.sessionStoreDidUpdate()
     }
@@ -424,39 +434,33 @@ final class SessionStore {
         let wantsSound = settings.soundEnabled
         guard wantsNotification || wantsSound else { return }
 
-        let projectName = session.name
-        let body = alertBody(for: session, t3Title: session.t3Thread.flatMap(t3Threads.list.title(ofThread:)))
-        switch session.status {
-        case "waiting" where oldStatus != "waiting":
-            let sound = settings.waitingSound
-            if wantsNotification {
-                NotificationManager.shared.postNotification(
-                    title: "Claude Waiting: \(projectName)",
-                    body: body ?? "Needs your permission",
-                    key: key,
-                    session: session,
-                    soundEnabled: wantsSound,
-                    soundName: sound
-                )
-            } else if wantsSound {
-                NotificationManager.shared.playSoundOnly(sound)
+        // The dismissal may be over already, if this is the thread's next run
+        if let thread = session.t3Thread, t3Threads.choices?.isDismissed(thread) == true {
+            heldAlerts[key] = (session.status, oldStatus)
+            return
+        }
+        guard let alert = sessionAlert(
+            for: session, oldStatus: oldStatus, t3Title: session.t3Thread.flatMap(t3Threads.list.title(ofThread:)),
+            isHidden: session.t3Thread.map { t3Threads.isHidden($0, status: session.status) } ?? false,
+            settings: settings) else { return }
+        if wantsNotification {
+            showBanner(alert, key, session, wantsSound)
+        } else {
+            NotificationManager.shared.playSoundOnly(alert.sound)
+        }
+    }
+
+    /// T3 reports a new run a few seconds late. Alerts held back until then are
+    /// sent if nothing has changed since.
+    private func sendHeldAlerts() {
+        for (key, held) in heldAlerts {
+            guard let session = sessions[key], session.status == held.status, let thread = session.t3Thread else {
+                heldAlerts[key] = nil
+                continue
             }
-        case "done" where oldStatus != "done":
-            let sound = settings.doneSound
-            if wantsNotification {
-                NotificationManager.shared.postNotification(
-                    title: "Claude Done: \(projectName)",
-                    body: body ?? "Finished",
-                    key: key,
-                    session: session,
-                    soundEnabled: wantsSound,
-                    soundName: sound
-                )
-            } else if wantsSound {
-                NotificationManager.shared.playSoundOnly(sound)
-            }
-        default:
-            break
+            guard t3Threads.choices?.isDismissed(thread) == false else { continue }
+            heldAlerts[key] = nil
+            postNotificationIfNeeded(key: key, session: session, oldStatus: held.oldStatus)
         }
     }
 

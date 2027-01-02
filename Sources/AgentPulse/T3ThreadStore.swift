@@ -25,7 +25,7 @@ final class T3ThreadStore {
     @ObservationIgnored private var isReadingActivity = false
     @ObservationIgnored private var nextActivityRead = Date.distantPast
     /// When T3's database could last be read.
-    @ObservationIgnored private var databaseReadAt: TimeInterval = 0
+    @ObservationIgnored private(set) var databaseReadAt: TimeInterval = 0
     @ObservationIgnored private var lastActivity: [String: T3Activity] = [:]
     @ObservationIgnored private var isChecking = false
     @ObservationIgnored private var lastSeen: [String: String] = [:]
@@ -84,6 +84,11 @@ final class T3ThreadStore {
 
     /// A thread as T3 last described it, if its list has it.
     func listed(_ thread: String) -> T3Thread? { list.threads.first { $0.threadId == thread } }
+
+    func isHidden(_ thread: String, status: String) -> Bool {
+        AgentPulseLib.isHidden(thread, status: status, list: list, choices: choices ?? ThreadChoices(),
+                               now: Date().timeIntervalSince1970)
+    }
 
     // MARK: - Labels
 
