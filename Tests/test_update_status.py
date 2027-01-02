@@ -272,8 +272,45 @@ class HistoryTests(HookTestCase):
     def test_files_with_prompts_are_private(self):
         self.write_history("[]")
         self.run_session()
-        for path in (us.HISTORY_FILE, us.SHADOW_FILE):
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        for path in (us.STATUS_FILE, us.HISTORY_FILE, us.SHADOW_FILE):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path)
+
+    def test_files_are_private_from_the_start(self):
+        """Not tightened afterwards, when another account may have opened them."""
+        created = []
+        real = os.fdopen
+
+        def spy(fd, *args):
+            created.append(os.fstat(fd).st_mode & 0o777)
+            return real(fd, *args)
+        with open(us.STATUS_FILE + ".tmp", "w"):  # left by an interrupted write
+            pass
+        self.write_history("damaged")
+        with patch.object(us.os, "fdopen", spy), patch.object(us.os, "fchmod", None), \
+                patch.object(us.os, "chmod", None):
+            self.run_session()
+        self.assertGreaterEqual(len(created), 4)  # status, shadow, history and its copy
+        self.assertEqual(set(created), {0o600})
+        for path in [us.STATUS_FILE, us.HISTORY_FILE] + self.damaged_copies():
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600, path)
+
+    def test_odd_transcript_lines_do_not_lose_the_event(self):
+        good = json.loads(self.GOOD_LINE)
+        usage = good["message"]["usage"]
+        def line(**message):
+            return dict(good, message=dict(good["message"], **message))
+        odd = [5, None, [], "text", dict(good, message="text"), dict(good, message=[1]), line(usage=[1]),
+               line(usage="text"), line(model=5), line(model=["x"])]
+        odd += [line(usage=dict(usage, **{key: value}))
+                for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+                for value in (None, "5", [], {}, True, -1, float("nan"), float("inf"), 10 ** 400)]
+        for item in odd:
+            with self.subTest(str(item)[:200]):
+                self.run_session([self.GOOD_LINE, json.dumps(item).encode(), b"\xff\xfe"])
+                self.assertGreater(self.history()[0]["final_cost"], 0)
+                self.assertEqual(self.fire("PreToolUse", "Bash", "ls"), "running")
+                self.assertNotIn("NaN", json.dumps(self.session()))
+                self.assertIsNotNone(self.session()["context_pct"])
 
     def history(self):
         with open(us.HISTORY_FILE) as f:

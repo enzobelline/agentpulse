@@ -2,7 +2,7 @@
 ///
 /// Text cut in the middle of an emoji leaves half a character (a lone
 /// surrogate). Python writes it as an escape such as \ud83d, and Swift then
-/// rejects the whole file. Also keeps copies of files too damaged to repair.
+/// rejects the whole file. Also keeps copies of files about to be replaced.
 
 import Foundation
 
@@ -46,10 +46,15 @@ public func repairedJSON(_ data: Data) -> Data {
     return Data(new)
 }
 
-/// Copies `<path>.damaged-<time>` of a file, oldest first.
-func damagedCopies(of path: String) -> [String] {
+/// Why a file was copied aside. Used in the copy's name.
+enum CopyReason: String {
+    case damaged, beforeReset = "before-reset"
+}
+
+/// Copies `<path>.<reason>-<time>` of a file, oldest first.
+func copies(of path: String, _ reason: CopyReason) -> [String] {
     let url = URL(fileURLWithPath: path)
-    let prefix = url.lastPathComponent + ".damaged-"
+    let prefix = "\(url.lastPathComponent).\(reason.rawValue)-"
     let folder = url.deletingLastPathComponent().path
     return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
         .filter { $0.hasPrefix(prefix) }
@@ -57,23 +62,26 @@ func damagedCopies(of path: String) -> [String] {
         .map { "\(folder)/\($0)" }
 }
 
-/// Copies a damaged file aside before it is replaced. Skips an identical copy
-/// and keeps only the newest three. False if it couldn't be copied.
-func setAsideDamagedFile(_ path: String, now: Date) -> Bool {
+/// Copies a file aside before it is replaced. Skips an identical copy and
+/// keeps only the newest three. False if it couldn't be copied. Tests pass
+/// their own `write` to fill the disk.
+func setAside(_ path: String, _ reason: CopyReason, now: Date,
+              write: (Data, String) -> Bool = { writePrivately($0, to: $1) }) -> Bool {
     let files = FileManager.default
-    let copies = damagedCopies(of: path)
-    if copies.contains(where: { files.contentsEqual(atPath: path, andPath: $0) }) { return true }
-    let first = "\(path).damaged-\(Int(now.timeIntervalSince1970))"
+    let old = copies(of: path, reason)
+    if old.contains(where: { files.contentsEqual(atPath: path, andPath: $0) }) { return true }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+    let first = "\(path).\(reason.rawValue)-\(Int(now.timeIntervalSince1970))"
     var copy = first
     var n = 1
     while files.fileExists(atPath: copy) {
         copy = "\(first)-\(n)"
         n += 1
     }
-    guard (try? files.copyItem(atPath: path, toPath: copy)) != nil else {
+    guard write(data, copy) else {
         try? files.removeItem(atPath: copy)  // a partial copy, if the disk is full
         return false
     }
-    for old in (copies + [copy]).dropLast(3) { try? files.removeItem(atPath: old) }
+    for extra in (old + [copy]).dropLast(3) { try? files.removeItem(atPath: extra) }
     return true
 }

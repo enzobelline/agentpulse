@@ -45,6 +45,19 @@ struct HistoryFileTests {
         }
     }
 
+    @Test("The file and its copies can't be read by other accounts", arguments: [nil, "{\"damaged"])
+    func isPrivate(contents: String?) throws {
+        try withTemp(contents) { file, url in
+            #expect(file.add(entry("a")))
+            let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            #expect(names.count == (contents == nil ? 2 : 3))
+            for name in names where name != "lock" {
+                let path = url.deletingLastPathComponent().path + "/" + name
+                #expect(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int == 0o600)
+            }
+        }
+    }
+
     @Test("One damaged entry doesn't hide or erase the others")
     func damagedEntry() throws {
         try withTemp("[\(json("a")), {\"session_id\": 5}, \(json("b"))]") { file, url in

@@ -16,6 +16,11 @@ public final class StatusFileStore {
     private var lastBackup: (file: StatusFile, at: Date)?
     /// Whether `lastGood` is newer than the backup.
     private var backupIsStale = false
+    /// Whether the status file was started afresh, so the settings it replaces
+    /// may be only in the backup. Cleared once that backup is copied aside.
+    private var backupNeedsCopy = false
+    /// Whether the file last seen had no settings: only the hook leaves them out.
+    private var lacksSettings = false
 
     public init(path: String, lockPath: String, now: @escaping () -> Date = Date.init) {
         self.path = path
@@ -28,7 +33,8 @@ public final class StatusFileStore {
     /// no file, or it can't be opened or repaired for now. Takes the lock only
     /// for repairs: files are replaced in one step, so reading needs none.
     public func load() -> StatusFile? {
-        if let file = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap(Self.decode) {
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let file = Self.decode(data) {
+            noteFreshStart(data)
             remember(file)
             return file
         }
@@ -49,7 +55,9 @@ public final class StatusFileStore {
             var file: StatusFile
             switch read() {
             case .file(let current): file = current
-            case .missing: file = StatusFile()
+            case .missing:
+                file = StatusFile()
+                backupNeedsCopy = true
             case .unavailable: return false
             }
             return change(&file) ? write(file) : true
@@ -60,6 +68,14 @@ public final class StatusFileStore {
     /// Call regularly and on quit: the file may not change again.
     public func flushBackup(now force: Bool = false) {
         if backupIsStale, force || !backedUpRecently, let lastGood { backUp(lastGood) }
+    }
+
+    /// Whether the app should call `load` again. `modified` is nil if there is
+    /// no file: that only matters before the first load, when the file couldn't
+    /// be read and has since been deleted. Settings aren't saved until then.
+    public static func needsLoad(modified: TimeInterval?, lastLoaded: TimeInterval, hasLoaded: Bool) -> Bool {
+        guard let modified else { return !hasLoaded }
+        return modified != lastLoaded
     }
 
     // MARK: - Reading (with the lock held)
@@ -77,6 +93,7 @@ public final class StatusFileStore {
         } catch {
             return .unavailable
         }
+        noteFreshStart(data)
         if let file = Self.decode(data) {
             remember(file)
             return .file(file)
@@ -84,7 +101,7 @@ public final class StatusFileStore {
         let fallback: StatusFile?
         do { fallback = try lastGood ?? readBackup() } catch { return .unavailable }
         // An empty file holds nothing worth a copy
-        guard data.isEmpty || setAsideDamagedFile(path, now: now()) else { return .unavailable }
+        guard data.isEmpty || setAside(path, .damaged, now: now()) else { return .unavailable }
         let file = Self.salvage(data, fallback: fallback, now: now())
         return write(file) ? .file(file) : .unavailable
     }
@@ -156,10 +173,8 @@ public final class StatusFileStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let temporary = path + ".tmp"
-        guard let data = try? encoder.encode(file),
-              (try? data.write(to: URL(fileURLWithPath: temporary))) != nil,
-              rename(temporary, path) == 0 else { return false }
+        guard let data = try? encoder.encode(file), replacePrivately(path, with: data) else { return false }
+        lacksSettings = false
         remember(file)
         return true
     }
@@ -190,13 +205,33 @@ public final class StatusFileStore {
         backUp(file)
     }
 
+    /// Spots a file the hook started because there was none. Noted once: the
+    /// hook can write it many times before the app adds the settings.
+    private func noteFreshStart(_ data: Data) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let isFresh = root["settings"] == nil || (root["settings"] as? [String: Any])?.isEmpty == true
+        if isFresh, !lacksSettings { backupNeedsCopy = true }
+        lacksSettings = isFresh
+    }
+
+    /// Copies the backup aside if it holds choices the user made. False if it
+    /// does, or might, but couldn't be copied.
+    private func keepOldBackup() -> Bool {
+        let found: StatusFile?
+        do { found = try readBackup() } catch { return false }
+        guard let backup = found else { return true }
+        var defaults = Settings()
+        defaults.firstRunComplete = backup.settings.firstRunComplete
+        guard backup.settings != defaults || backup.sessions.values.contains(where: { $0.displayName != nil }) else { return true }
+        return setAside(backupPath, .beforeReset, now: now())
+    }
+
     private func backUp(_ file: StatusFile) {
-        guard let data = try? JSONEncoder().encode(file) else { return }
-        // Created private, because it holds prompts, then swapped in whole
-        let temporary = backupPath + ".tmp"
-        try? FileManager.default.removeItem(atPath: temporary)
-        guard FileManager.default.createFile(atPath: temporary, contents: data, attributes: [.posixPermissions: 0o600]),
-              rename(temporary, backupPath) == 0 else { return }
+        if backupNeedsCopy {
+            guard keepOldBackup() else { return }
+            backupNeedsCopy = false
+        }
+        guard let data = try? JSONEncoder().encode(file), replacePrivately(backupPath, with: data) else { return }
         lastBackup = (file, now())
         backupIsStale = false
     }

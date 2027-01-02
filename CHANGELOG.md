@@ -12,6 +12,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   treated as plain text, including in resume commands and new worktrees.
 - Session summaries can no longer run AppleScript through the basic
   notifications used when `terminal-notifier` isn't installed.
+- Other accounts on the same Mac could read `~/.claude/session-status.json`,
+  which contains parts of your prompts. It is now private to you, like its
+  copies and the history file. Files that already exist are made private when
+  AgentPulse starts.
 
 ### Fixed
 - Text cut in the middle of an emoji could freeze the session list, then wipe
@@ -21,6 +25,14 @@ adheres to [Semantic Versioning](https://semver.org/).
   AgentPulse keeps what it can still read and restores the rest from memory, or
   after a restart from a backup it now keeps
   (`~/.claude/session-status.json.backup`). The damaged file is copied aside.
+- Deleting the status file still resets AgentPulse, but no longer loses the
+  backup of your old settings, pins and names. It is kept as
+  `~/.claude/session-status.json.backup.before-reset-<time>`. To go back, quit
+  AgentPulse and copy that file over `session-status.json`.
+- If the status file couldn't be read when AgentPulse started and was then
+  deleted, settings you changed weren't saved.
+- An unexpected token count in Claude's transcript, such as an empty one, no
+  longer stops the session from updating or loses its cost in History.
 - T3 threads stay in the list until you settle them in T3. They used to
   disappear when T3 stopped an idle thread. A project's threads appear once
   AgentPulse has seen one of them run. Threads in T3's own worktrees are now

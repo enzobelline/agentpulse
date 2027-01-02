@@ -44,7 +44,7 @@ public struct ShadowFile: Sendable {
     public func clear() {
         removeEnded(nil)
         withFileLock(lockPath) {
-            for copy in damagedCopies(of: path) { try? FileManager.default.removeItem(atPath: copy) }
+            for copy in copies(of: path, .damaged) { try? FileManager.default.removeItem(atPath: copy) }
         }
     }
 

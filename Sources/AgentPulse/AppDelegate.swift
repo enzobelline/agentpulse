@@ -1,4 +1,5 @@
 import AppKit
+import AgentPulseLib
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -31,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.sessionActions.openFromNotification(key: key, notified: session)
         }
 
+        // Earlier versions let other accounts read these
+        makePrivate(filesNamedAfter: Constants.statusFile)
+        makePrivate(filesNamedAfter: "\(Constants.claudeDir)/session-history.json")
         sessionStore.loadStatus()
         statusBar.checkFirstRun()
         statusBar.refresh()
