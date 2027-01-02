@@ -57,7 +57,7 @@ public struct PermissionWatch {
             case "busy" where confirmed.contains(key) && session.status == "waiting":
                 result[key] = "running"
             case "idle" where confirmed.contains(key):
-                result[key] = "done"
+                result[key] = session.turnFailed == true ? "failed" : "done"
             default:
                 break
             }

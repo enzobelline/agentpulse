@@ -140,7 +140,29 @@ class StatusSequenceTests(HookTestCase):
     def test_background_prompt_survives_an_api_error(self):
         self.ask(agent="sub1")
         self.assertEqual(self.fire("StopFailure", **self.API_ERROR), "waiting")
-        self.assertEqual(self.fire("PostToolUse", "Bash", "make", "t1", "sub1"), "running")
+        self.assertEqual(self.fire("PostToolUse", "Bash", "make", "t1", "sub1"), "failed")
+
+    def test_background_agents_do_not_hide_an_api_error(self):
+        self.ask(agent="sub1")
+        self.fire("StopFailure", **self.API_ERROR)
+        self.assertEqual(self.fire("SubagentStop", agent="sub1"), "failed")
+        self.assertEqual(self.fire("PreToolUse", "Bash", "ls", "t2", "sub2"), "failed")
+        self.assertEqual(self.fire("PermissionRequest", "Bash", "ls", agent="sub2"), "waiting")
+        self.assertEqual(self.fire("PostToolUse", "Bash", "ls", "t2", "sub2"), "failed")
+        self.assertEqual(self.fire("PreToolUse", "Bash", "ls", "t3"), "running")  # Claude goes on by itself
+        self.assertEqual(self.fire("PostToolUse", "Bash", "ls", "t4", "sub2"), "running")
+
+    def test_a_new_turn_ends_failed(self):
+        for event, status in (("UserPromptSubmit", "running"), ("Stop", "done")):
+            self.fire("StopFailure", **self.API_ERROR)
+            self.assertEqual(self.fire(event), status)
+            self.assertNotIn("turn_failed", self.session())
+
+    def test_a_subagents_api_error_does_not_end_the_turn(self):
+        self.fire("UserPromptSubmit")
+        self.assertEqual(self.fire("StopFailure", agent="sub1", **self.API_ERROR), "running")
+        self.ask()
+        self.assertEqual(self.fire("StopFailure", agent="sub1", **self.API_ERROR), "waiting")
 
     def test_denied_call_clears_when_the_agent_moves_on(self):
         self.ask()

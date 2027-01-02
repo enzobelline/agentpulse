@@ -326,6 +326,11 @@ struct T3RowsTests {
             #expect(world.store.rows["s"]?.status == "failed")
             let clearable = clearableRows(world.store.rows, sessions: world.store.sessions)
             #expect(Set(clearable) == ["s", "terminal"])
+            // A background agent goes on, also after the app has rewritten the file
+            world.store.saveSettings()
+            try world.hook("PreToolUse", "running", session: "terminal", ["tool_name": "Bash", "agent_id": "helper"])
+            try await world.pass(seconds: 0.5)
+            #expect(world.store.rows["terminal"]?.status == "failed")
             try world.hook("UserPromptSubmit", "running", session: "terminal", ["prompt": "Once more please"])
             try await world.wait("running again") { world.store.rows["terminal"]?.status == "running" }
         }
