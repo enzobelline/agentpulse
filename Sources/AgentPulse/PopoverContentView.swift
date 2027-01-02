@@ -296,7 +296,8 @@ struct PopoverContentView: View {
             sessions.map { $0 },
             pinnedSessions: store.settings.pinnedSessions,
             championSession: store.settings.championSession,
-            labels: labels
+            labels: labels,
+            mayGetLabel: store.t3Threads.rowsAwaitingLabel(sessions)
         )
         var groups: [(directory: String, items: [(key: String, session: Session)])] = []
         var groupIndex: [String: Int] = [:]

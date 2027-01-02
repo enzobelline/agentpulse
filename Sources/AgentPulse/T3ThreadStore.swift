@@ -68,6 +68,10 @@ final class T3ThreadStore {
         rowLabels(rows, labels: labels, now: Date().timeIntervalSince1970)
     }
 
+    func rowsAwaitingLabel(_ rows: [String: Session]) -> Set<String> {
+        AgentPulseLib.rowsAwaitingLabel(rows, labels: labels, now: Date().timeIntervalSince1970)
+    }
+
     func canMark(_ thread: String) -> Bool { labels.canMark(thread) }
 
     func markAsNew(_ thread: String, failed: Bool) {

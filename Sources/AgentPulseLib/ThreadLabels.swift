@@ -53,6 +53,11 @@ public struct ThreadLabels: Codable, Equatable, Sendable {
         return label
     }
 
+    /// Whether a thread has a label that is still held back.
+    func isHeldBack(_ thread: String, now: TimeInterval) -> Bool {
+        states[thread]?.label != nil && label(for: thread, now: now) == nil
+    }
+
     /// Whether a thread can have a label: helper threads can't.
     public func canMark(_ thread: String) -> Bool { states[thread] != nil }
 
@@ -184,6 +189,18 @@ public func rowLabels(_ rows: [String: Session], labels: ThreadLabels, now: Time
         guard isFinished(row.status) || row.status == outOfDateStatus, let thread = row.t3Thread else { return nil }
         return labels.label(for: thread, now: now)
     }
+}
+
+/// The rows that just finished and may get a label in a moment, by row key.
+/// They keep their place until then, so they don't drop down and jump back up.
+/// For a live row its own time counts too: the hook knows of a finish before
+/// T3's database does.
+public func rowsAwaitingLabel(_ rows: [String: Session], labels: ThreadLabels, now: TimeInterval) -> Set<String> {
+    Set(rows.filter { key, row in
+        guard isFinished(row.status), let thread = row.t3Thread, labels.label(for: thread, now: now) == nil else { return false }
+        return labels.isHeldBack(thread, now: now)
+            || !isKeptThread(key) && now < row.updatedAt + ThreadLabels.visitDelay
+    }.keys)
 }
 
 /// "2 new" for the menu bar, or nil at zero. Counts threads, not rows.
