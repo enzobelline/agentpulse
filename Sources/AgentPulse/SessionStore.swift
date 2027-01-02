@@ -165,7 +165,7 @@ final class SessionStore {
                 guard var session = data.sessions[key], session.updatedAt == sessions[key]?.updatedAt else { continue }
                 session.status = status
                 session.updatedAt = now
-                if status == "done" {
+                if isFinished(status) {
                     session.pendingPermissions = nil
                     session.openTools = nil
                 }

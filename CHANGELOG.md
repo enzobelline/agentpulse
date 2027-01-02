@@ -39,6 +39,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   exist are made private when AgentPulse starts.
 
 ### Fixed
+- A session whose turn ends in an API error, such as a usage limit, now shows
+  "failed" and sends a "Claude Failed" alert. It used to keep showing "running".
+  Run `./install.sh` (or the app bundle's `configure.sh`) again to add the new
+  `StopFailure` hook.
 - Text cut in the middle of an emoji could freeze the session list, then wipe
   it along with your pins, names and settings. Now only the broken character is
   replaced, by "�", and files already damaged this way recover by themselves.

@@ -216,18 +216,19 @@ public func nextT3Check(after now: Date, caughtUpAt: Date?, interval: TimeInterv
     return min(caughtUpAt, regular)
 }
 
-/// What a live row should show. Hooks don't report that a turn failed or was
-/// stopped, and T3 knows when the next one is queued. Everything else is left to
-/// the hook, which is faster.
+/// What a live row should show. Hooks don't report that a turn was stopped, or
+/// every way it can fail, and T3 knows when the next one is queued. Everything
+/// else is left to the hook, which is faster.
 ///
 /// `askedAt` is when T3 was asked for `thread`. An answer from before the last
 /// hook event, or from just after it, may describe the previous turn.
 func liveStatus(of session: Session, thread: T3Thread, askedAt: TimeInterval?) -> String {
-    guard session.status == "running" || session.status == "done", !thread.waitingForInput,
+    guard session.status == "running" || isFinished(session.status), !thread.waitingForInput,
           let askedAt, askedAt >= session.updatedAt + t3ListDelay else { return session.status }
     switch thread.status {
     case "failed", "cancelled", "interrupted", "completed":
-        return rowStatus(forT3Status: thread.status)
+        // Claude itself said that the turn failed
+        return session.status == "failed" ? "failed" : rowStatus(forT3Status: thread.status)
     case "preparing", "queued", "starting":
         // While Claude works, this is only the next message in line
         return session.status == "running" ? "running" : "starting"
@@ -287,7 +288,7 @@ public func rowsWithT3Threads(
 /// The rows "Clear Done" removes. Kept rows stay until they are settled in T3,
 /// and a session stays if it is starting, or if its hook says it is busy.
 public func clearableRows(_ rows: [String: Session], sessions: [String: Session]) -> [String] {
-    rows.filter { isFinished($0.value.status) && sessions[$0.key]?.status == "done" }.map(\.key)
+    rows.filter { isFinished($0.value.status) && isFinished(sessions[$0.key]?.status ?? "") }.map(\.key)
 }
 
 /// The rows worth space in the menu bar: every session, and kept threads only

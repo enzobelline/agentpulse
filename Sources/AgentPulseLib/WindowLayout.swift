@@ -191,7 +191,7 @@ public let defaultJustFinishedWindow: TimeInterval = 30
 /// Tiers, high → low:
 ///   0. Champion — single user-focused session beats everything.
 ///   1. Waiting — blocked on user input.
-///   2. Just-finished — `status == "done"` with `updatedAt` within
+///   2. Just-finished — done or failed, with `updatedAt` within
 ///      `justFinishedWindow` seconds of `now`. Catches you at the deciding
 ///      moment right after a session completes a task.
 ///   3. Done (older).
@@ -214,7 +214,7 @@ public func tileSortKey(
         switch s.status {
         case "waiting":
             tier = 1
-        case "done":
+        case "done", "failed":
             tier = (now - s.updatedAt) <= justFinishedWindow ? 2 : 3
         default:
             tier = 4

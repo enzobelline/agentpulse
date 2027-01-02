@@ -19,7 +19,8 @@ import update_status as us
 STATUS_FOR = {
     "SessionStart": "running", "UserPromptSubmit": "running", "PreToolUse": "running",
     "PostToolUse": "running", "PostToolUseFailure": "running",
-    "PermissionRequest": "waiting", "Stop": "done", "SubagentStop": "running", "SessionEnd": "closed",
+    "PermissionRequest": "waiting", "Stop": "done", "StopFailure": "failed",
+    "SubagentStop": "running", "SessionEnd": "closed",
 }
 
 
@@ -118,6 +119,50 @@ class StatusSequenceTests(HookTestCase):
     def test_request_without_a_pretooluse_still_clears(self):
         self.fire("PermissionRequest", "Bash", "make")
         self.assertEqual(self.fire("PostToolUse", "Bash", "make", "t9"), "running")
+
+    API_ERROR = {"error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"}
+
+    def test_api_error_ends_the_turn(self):
+        self.fire("UserPromptSubmit")
+        self.fire("PreToolUse", "Bash", "make", "t1")
+        self.assertEqual(self.fire("StopFailure", **self.API_ERROR), "failed")
+        self.assertEqual(self.session()["last_message"], "API Error: Rate limit reached")
+        self.assertEqual(self.session()["summary"], "Finished")
+        self.assertNotIn("open_tools", self.session())
+        self.assertEqual(self.fire("SubagentStop", agent="helper"), "failed")
+        self.assertEqual(self.fire("UserPromptSubmit", prompt="Try that again please"), "running")
+
+    def test_api_error_ends_waiting(self):
+        self.ask()
+        self.assertEqual(self.fire("StopFailure", **self.API_ERROR), "failed")
+        self.assertNotIn("pending_permissions", self.session())
+
+    def test_background_prompt_survives_an_api_error(self):
+        self.ask(agent="sub1")
+        self.assertEqual(self.fire("StopFailure", **self.API_ERROR), "waiting")
+        self.assertEqual(self.fire("PostToolUse", "Bash", "make", "t1", "sub1"), "failed")
+
+    def test_background_agents_do_not_hide_an_api_error(self):
+        self.ask(agent="sub1")
+        self.fire("StopFailure", **self.API_ERROR)
+        self.assertEqual(self.fire("SubagentStop", agent="sub1"), "failed")
+        self.assertEqual(self.fire("PreToolUse", "Bash", "ls", "t2", "sub2"), "failed")
+        self.assertEqual(self.fire("PermissionRequest", "Bash", "ls", agent="sub2"), "waiting")
+        self.assertEqual(self.fire("PostToolUse", "Bash", "ls", "t2", "sub2"), "failed")
+        self.assertEqual(self.fire("PreToolUse", "Bash", "ls", "t3"), "running")  # Claude goes on by itself
+        self.assertEqual(self.fire("PostToolUse", "Bash", "ls", "t4", "sub2"), "running")
+
+    def test_a_new_turn_ends_failed(self):
+        for event, status in (("UserPromptSubmit", "running"), ("Stop", "done")):
+            self.fire("StopFailure", **self.API_ERROR)
+            self.assertEqual(self.fire(event), status)
+            self.assertNotIn("turn_failed", self.session())
+
+    def test_a_subagents_api_error_does_not_end_the_turn(self):
+        self.fire("UserPromptSubmit")
+        self.assertEqual(self.fire("StopFailure", agent="sub1", **self.API_ERROR), "running")
+        self.ask()
+        self.assertEqual(self.fire("StopFailure", agent="sub1", **self.API_ERROR), "waiting")
 
     def test_denied_call_clears_when_the_agent_moves_on(self):
         self.ask()

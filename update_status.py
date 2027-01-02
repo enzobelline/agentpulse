@@ -890,6 +890,12 @@ def _find_call(calls, call):
     return same_tool[-1] if same_tool else None
 
 
+def _is_subagent_end(stdin_data):
+    """Whether a subagent ended, which doesn't end the turn."""
+    event = stdin_data.get("hook_event_name")
+    return event == "SubagentStop" or event == "StopFailure" and bool(stdin_data.get("agent_id"))
+
+
 def track_permissions(session, status, stdin_data, now):
     """Return the status to show, remembering which tool calls await approval.
 
@@ -922,8 +928,8 @@ def track_permissions(session, status, stdin_data, now):
             pending = [p for p in pending if p is not finished]
         if event != "PermissionRequest" and pending and session.get("status") in ("waiting", "running"):
             status = session["status"]
-    elif event == "SubagentStop":
-        # Also fires for Claude's internal helpers, even after Stop, so it only
+    elif _is_subagent_end(stdin_data):
+        # SubagentStop also fires for Claude's internal helpers, even after Stop, so it only
         # changes the status if this subagent held the last open prompt.
         agent = str(stdin_data.get("agent_id") or "")
         open_tools = [t for t in open_tools if t.get("agent") != agent]
@@ -933,11 +939,11 @@ def track_permissions(session, status, stdin_data, now):
         pending = left
     else:
         # A turn started or ended. Only background subagents carry on across
-        # that; Stop lists the ones still running.
+        # that; Stop lists the ones still running, StopFailure doesn't.
         if event == "Stop":
             tasks = stdin_data.get("background_tasks") or []
             alive = {t.get("id") for t in tasks if isinstance(t, dict)}
-        elif event == "UserPromptSubmit" or stdin_data.get("source") == "compact":
+        elif event in ("UserPromptSubmit", "StopFailure") or stdin_data.get("source") == "compact":
             alive = {c.get("agent") for c in open_tools + pending}
         else:
             alive = set()
@@ -947,6 +953,15 @@ def track_permissions(session, status, stdin_data, now):
             status = "waiting"
         else:
             pending = []
+
+    # Background subagents can work on after an error ended the turn. That
+    # mustn't hide the failure: only a new turn, or Claude itself, ends it.
+    if event == "StopFailure" and not _is_subagent_end(stdin_data):
+        session["turn_failed"] = True
+    elif not stdin_data.get("agent_id") and not _is_subagent_end(stdin_data):
+        session.pop("turn_failed", None)
+    if session.get("turn_failed") and status == "running":
+        status = "failed"
 
     for key, calls in (("open_tools", open_tools), ("pending_permissions", pending)):
         if calls:
@@ -1070,7 +1085,7 @@ def update_status(status, summary=None, stdin_data=None):
                     print(f"AgentPulse: session copy not removed: {e}", file=sys.stderr)
                 sessions.pop(session_key, None)
                 release_symbol(data, session_key)
-        elif stdin_data.get("hook_event_name") == "SubagentStop":
+        elif _is_subagent_end(stdin_data):
             session = sessions.get(session_key)
             if session is None:
                 return
@@ -1155,7 +1170,7 @@ def update_status(status, summary=None, stdin_data=None):
                     session["summary"] = "Processing..."
                 elif status == "waiting":
                     session["summary"] = "Needs permission"
-                elif status == "done" and session.get("summary") in (None, "Processing...", "Needs permission"):
+                elif status in ("done", "failed") and session.get("summary") in (None, "Processing...", "Needs permission"):
                     session["summary"] = "Finished"
 
             sessions[session_key] = session
