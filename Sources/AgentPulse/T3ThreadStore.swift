@@ -25,7 +25,7 @@ final class T3ThreadStore {
     @ObservationIgnored private var isReadingActivity = false
     @ObservationIgnored private var nextActivityRead = Date.distantPast
     /// When T3's database could last be read.
-    @ObservationIgnored private var databaseReadAt: TimeInterval = 0
+    @ObservationIgnored private(set) var databaseReadAt: TimeInterval = 0
     @ObservationIgnored private var lastActivity: [String: T3Activity] = [:]
     @ObservationIgnored private var isChecking = false
     @ObservationIgnored private var lastSeen: [String: String] = [:]

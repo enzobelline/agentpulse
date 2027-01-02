@@ -48,6 +48,8 @@ final class SessionStore {
     @ObservationIgnored private var lastPermissionCheck = Date.distantPast
     @ObservationIgnored private var lastLeftoverCheck = Date.distantPast
     @ObservationIgnored private var hasLoaded = false
+    /// Status changes of dismissed threads that haven't been alerted, by session.
+    @ObservationIgnored private var heldAlerts: [String: (status: String, oldStatus: String?)] = [:]
     @ObservationIgnored private let file = StatusFileStore(path: Constants.statusFile, lockPath: Constants.lockFile)
 
     // MARK: - Load
@@ -400,6 +402,7 @@ final class SessionStore {
         recordLeftoverSessions()
         checkPendingPermissions()
         checkT3Threads()
+        sendHeldAlerts()
         file.flushBackup()
         delegate?.sessionStoreDidUpdate()
     }
@@ -431,6 +434,11 @@ final class SessionStore {
         let wantsSound = settings.soundEnabled
         guard wantsNotification || wantsSound else { return }
 
+        // The dismissal may be over already, if this is the thread's next run
+        if let thread = session.t3Thread, t3Threads.choices?.isDismissed(thread) == true {
+            heldAlerts[key] = (session.status, oldStatus)
+            return
+        }
         guard let alert = sessionAlert(
             for: session, oldStatus: oldStatus, t3Title: session.t3Thread.flatMap(t3Threads.list.title(ofThread:)),
             isHidden: session.t3Thread.map { t3Threads.isHidden($0, status: session.status) } ?? false,
@@ -439,6 +447,20 @@ final class SessionStore {
             showBanner(alert, key, session, wantsSound)
         } else {
             NotificationManager.shared.playSoundOnly(alert.sound)
+        }
+    }
+
+    /// T3 reports a new run a few seconds late. Alerts held back until then are
+    /// sent if nothing has changed since.
+    private func sendHeldAlerts() {
+        for (key, held) in heldAlerts {
+            guard let session = sessions[key], session.status == held.status, let thread = session.t3Thread else {
+                heldAlerts[key] = nil
+                continue
+            }
+            guard t3Threads.choices?.isDismissed(thread) == false else { continue }
+            heldAlerts[key] = nil
+            postNotificationIfNeeded(key: key, session: session, oldStatus: held.oldStatus)
         }
     }
 

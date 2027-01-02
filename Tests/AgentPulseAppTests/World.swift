@@ -219,7 +219,7 @@ final class World {
     }
 
     /// Does what the app's timer does, until `condition` holds.
-    func wait(_ what: Comment, seconds: TimeInterval = 10, line: SourceLocation = #_sourceLocation,
+    func wait(_ what: Comment, seconds: TimeInterval = 30, line: SourceLocation = #_sourceLocation,
               until condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while true {
@@ -231,6 +231,15 @@ final class World {
             }
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    /// Waits until the app has asked T3 for its list and read its database
+    /// again, and taken in both answers.
+    func waitForNews() async throws {
+        let now = Date().timeIntervalSince1970, calls = callsToT3.count
+        store.t3Threads.checkNow(sessions: store.sessions)
+        try await wait("news from T3", seconds: 30) { callsToT3.count > calls && store.t3Threads.databaseReadAt > now }
+        try await pass(seconds: 0.5)
     }
 
     /// Keeps going for a while, to see that nothing changes.
