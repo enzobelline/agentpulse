@@ -227,6 +227,12 @@ final class SessionActions {
         store.t3Threads.markAsNew(thread, failed: row.status == "failed")
     }
 
+    /// Clears a label as if the user had opened the thread. T3 isn't told.
+    func clearLabel(_ row: Session) {
+        guard let thread = row.t3Thread else { return }
+        store.t3Threads.markOpened(thread)
+    }
+
     // MARK: - Copy
 
     func copySessionId(key: String) {

@@ -542,10 +542,11 @@ struct SessionRowView: View {
                 actions.openSession(key: key)
             }
 
-            if label == nil, actions.canMarkAsNew(session) {
-                Button("Mark as New") {
-                    actions.markAsNew(session)
-                }
+            if label != nil || actions.canMarkAsNew(session) {
+                // Ticked while there is a label; choosing it again clears it
+                Toggle("Mark as New", isOn: Binding(
+                    get: { label != nil },
+                    set: { $0 ? actions.markAsNew(session) : actions.clearLabel(session) }))
             }
 
             sessionMenu
