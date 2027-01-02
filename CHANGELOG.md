@@ -29,7 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   just after it stops. A name you set in AgentPulse still comes first.
 - T3 threads that failed, or that you stopped, say so instead of "done" or
   "running", and ones about to run say "starting". While Claude is open this
-  can take about half a minute.
+  can take about half a minute. The footer counts them too.
 - Opening Rename and leaving the suggested text unchanged no longer saves it as
   the session's name.
 - One T3 thread that AgentPulse can't read no longer stops the whole list from

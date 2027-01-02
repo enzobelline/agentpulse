@@ -97,7 +97,7 @@ struct PopoverContentView: View {
         let sessions = store.sessions
         let rows = store.rows
         let grouped = groupSessions(rows)
-        let counts = countStatuses(rows)
+        let counts = statusCounts(rows)
         let clearable = clearableRows(rows, sessions: sessions)
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -233,27 +233,12 @@ struct PopoverContentView: View {
 
                 Spacer()
 
-                if counts.running > 0 {
-                    Text("\(counts.running) running")
+                ForEach(Array(counts.enumerated()), id: \.element.status) { index, item in
+                    Text("\(index > 0 ? "· " : "")\(item.count) \(item.status)")
                         .font(.caption2)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(footerColor(item.status))
+                        .fixedSize()
                 }
-                if counts.waiting > 0 {
-                    Text("· \(counts.waiting) waiting")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-                if counts.failed > 0 {
-                    Text("· \(counts.failed) failed")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
-                if counts.done > 0 {
-                    Text("· \(counts.done) done")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
@@ -358,18 +343,13 @@ struct PopoverContentView: View {
         }
     }
 
-    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, failed: Int, done: Int) {
-        var r = 0, w = 0, f = 0, d = 0
-        for s in sessions.values {
-            switch s.status {
-            case "running": r += 1
-            case "waiting": w += 1
-            case "failed": f += 1
-            case "done": d += 1
-            default: break
-            }
+    private func footerColor(_ status: String) -> Color {
+        switch status {
+        case "starting", "running": return .green
+        case "waiting": return .orange
+        case "failed": return .red
+        default: return .secondary
         }
-        return (r, w, f, d)
     }
 }
 

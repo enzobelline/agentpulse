@@ -91,3 +91,12 @@ public func alertBody(for session: Session, t3Title: String?) -> String? {
     guard session.t3Thread != nil else { return session.summary }
     return [session.displayName, t3Title].compactMap { $0 }.first { !$0.isEmpty } ?? session.summary
 }
+
+/// How many rows have each status, for the footer. Statuses without rows, and
+/// rows without a known status, are left out.
+public func statusCounts(_ rows: [String: Session]) -> [(status: String, count: Int)] {
+    ["starting", "running", "waiting", "failed", "stopped", "done"].compactMap { status in
+        let count = rows.values.count { $0.status == status }
+        return count == 0 ? nil : (status, count)
+    }
+}

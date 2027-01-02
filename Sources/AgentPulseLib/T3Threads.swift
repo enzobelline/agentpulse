@@ -46,6 +46,11 @@ public struct T3Thread: Codable, Equatable, Sendable {
     }
 }
 
+/// Whether an entry says if its thread is settled.
+private struct SettledField: Decodable {
+    let settled: Bool
+}
+
 /// A value that is nil if it can't be read, so that it doesn't make the whole
 /// list around it unreadable.
 private struct Readable<Value: Decodable>: Decodable {
@@ -63,14 +68,18 @@ public enum T3Answer: Equatable, Sendable {
 
 /// Reads the result of `t3 thread list --json`, skipping entries that can't be
 /// read. If that leaves none, or the answer isn't a list, it counts as failed,
-/// because a wrong answer would remove rows.
+/// because a wrong answer would remove rows. So does a list in which no entry
+/// says whether it is settled, or every old settled thread would come back.
 public func parseT3Answer(exitStatus: Int32, output: Data, errors: String) -> T3Answer {
     if exitStatus == 0 {
         guard let entries = try? JSONDecoder().decode([Readable<T3Thread>].self, from: repairedJSON(output)) else {
             return .failed
         }
+        if entries.isEmpty { return .threads([]) }
+        let settled = try? JSONDecoder().decode([Readable<SettledField>].self, from: repairedJSON(output))
         let threads = entries.compactMap(\.value)
-        return threads.isEmpty && !entries.isEmpty ? .failed : .threads(threads)
+        guard !threads.isEmpty, settled?.contains(where: { $0.value != nil }) == true else { return .failed }
+        return .threads(threads)
     }
     if errors.contains("No T3 Code project matches") { return .noSuchProject }
     if errors.contains("No running T3 Code server") { return .notRunning }
