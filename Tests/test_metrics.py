@@ -445,6 +445,15 @@ class ComputeFinalMetricsTests(unittest.TestCase):
             _assistant_line("claude-opus-4-7", input_t=2_000_000, id="msg_1"),
         ), (10.0, 1))
 
+    def test_model_and_context_come_from_the_last_line(self):
+        opus = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_1")
+        haiku = _assistant_line("claude-haiku-4-5", input_t=100_000, id="msg_2")
+        _write_jsonl_for("sess-models", [opus, haiku, opus], self._project)
+        result = update_status.compute_final_metrics("sess-models")
+        self.assertEqual(result, {
+            "final_cost": 5.1, "final_context_pct": 100.0, "model": "claude-opus-4-7", "turn_count": 2,
+        })
+
     def test_lines_without_a_usable_id_each_count(self):
         for message in ({}, {"id": None}, {"id": ""}, {"id": 7}, {"id": ["msg_1"]}, {"id": {}}):
             with self.subTest(message=message):
