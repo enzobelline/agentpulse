@@ -207,6 +207,14 @@ struct WindowLayoutTests {
 
     // MARK: - orderedTileTtys
 
+    @Test("A failed session is tiled like a done one")
+    func failedTiles() {
+        func tier(_ status: String, now: TimeInterval) -> Int {
+            tileSortKey(key: "s", session: Session(name: "p", status: status, updatedAt: 100), pinnedSessions: [], now: now).0
+        }
+        for now in [110.0, 1000] { #expect(tier("failed", now: now) == tier("done", now: now)) }
+    }
+
     private func session(status: String, tty: String?, updatedAt: TimeInterval = 1000) -> Session {
         Session(name: "test", status: status, updatedAt: updatedAt, startedAt: 1000, tty: tty)
     }

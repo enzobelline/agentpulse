@@ -85,7 +85,7 @@ struct T3RowsTests {
 
             // "Mark as New" lasts until the thread is next opened
             world.store.t3Threads.markAsNew("fine", failed: false)
-            try await world.pass(seconds: 3.5)
+            try await world.waitForNews()
             #expect(world.label("fine") == .new)
             try world.changeThread("fine") { $0.openedAt = Date().timeIntervalSince1970 + 1 }
             try await world.wait("opened again") { world.label("fine") == nil }
@@ -203,11 +203,10 @@ struct T3RowsTests {
             world.store.togglePin(try #require(world.key(thread)), thread: thread)
             world.store.dismiss(try #require(world.key(thread)), thread: thread)
             #expect(world.row(thread) == nil)
-            world.store.t3Threads.checkNow(sessions: world.store.sessions)
-            try await world.pass(seconds: 3.5)
+            try await world.waitForNews()
             #expect(world.row(thread) == nil)
             world.restartApp()
-            try await world.pass(seconds: 1)
+            try await world.waitForNews()
             #expect(world.row(thread) == nil)
             #expect(world.databaseContents() == before)
             #expect(!world.callsToT3.isEmpty)
@@ -225,7 +224,7 @@ struct T3RowsTests {
     func snoozed() async throws {
         try await withWorld { world in
             let now = Date().timeIntervalSince1970
-            for (id, end) in [("soon", now + 4), ("later", now + 3600), ("asking", now + 3600)] {
+            for (id, end) in [("soon", now + 8), ("later", now + 3600), ("asking", now + 3600)] {
                 var thread = finished(id)
                 thread.snoozedUntil = end
                 thread.waitingForInput = id == "asking"
@@ -237,7 +236,7 @@ struct T3RowsTests {
             #expect(world.row("soon") == nil)
             #expect(world.row("later") == nil)
             try await world.wait("the snooze ends") { world.row("soon") != nil }
-            #expect(Date().timeIntervalSince1970 >= now + 4)
+            #expect(Date().timeIntervalSince1970 >= now + 8)
             #expect(world.row("later") == nil)
         }
     }
@@ -258,6 +257,93 @@ struct T3RowsTests {
                 for item in terminalOnly { #expect(!menu(key, session).contains("\"\(item)\""), "\(item)") }
                 for item in ["Focus Session", "Pin", "Rename", "Dismiss"] { #expect(menu(key, session).contains("\"\(item)\""), "\(item)") }
             }
+        }
+    }
+
+    // MARK: - Alerts
+
+    @Test("Alerts use T3's title, and stop while a thread is hidden unless a snoozed one needs the user")
+    func alerts() async throws {
+        try await withWorld { world in
+            /// A prompt, then how the turn goes on, as the hook reports it.
+            @MainActor func turn(_ thread: String, _ event: String = "Stop", _ status: String = "done") async throws {
+                let session = "s-\(thread)"
+                try world.hook("UserPromptSubmit", "running", session: session, thread: thread, ["prompt": "Refactor the parser"])
+                try await world.wait("running") { world.store.sessions[session]?.status == "running" }
+                world.forgetAlerts()
+                try world.hook(event, status, session: session, thread: thread, ["tool_name": "Bash", "tool_input": [:]])
+                try await world.wait("the turn goes on") { world.store.sessions[session]?.status == status }
+            }
+            for thread in ["a", "b"] {
+                try world.setThread(thread, finished("Title \(thread)"))
+                try world.startClaude("s-\(thread)", thread: thread)
+            }
+            try await world.wait("T3's titles") { ["a", "b"].allSatisfy { world.row($0)?.summary == "Title \($0)" } }
+            try await turn("a")
+            #expect(world.alerts == ["Claude Done: sample | Title a"])
+
+            world.store.dismiss("s-a", thread: "a")
+            try await turn("a")
+            try await world.waitForNews()
+            #expect(world.alerts == [])
+            try await turn("b")
+            #expect(world.alerts == ["Claude Done: sample | Title b"])
+            try world.changeThread("a") {
+                $0.run = 2; $0.status = "running"; $0.startedAt = Date().timeIntervalSince1970; $0.finishedAt = nil
+            }
+            try await world.wait("the next run brings it back") { world.row("a") != nil }
+            try await turn("a")
+            #expect(world.alerts == ["Claude Done: sample | Title a"])
+
+            // Claude asks something before T3 has reported the new run
+            world.store.dismiss("s-a", thread: "a")
+            try await world.waitForNews()
+            try await turn("a", "PermissionRequest", "waiting")
+            #expect(world.alerts == [])
+            try world.changeThread("a") { $0.run = 3; $0.startedAt = Date().timeIntervalSince1970 }
+            try await world.wait("the alert that was held") { !world.alerts.isEmpty }
+            try await world.pass(seconds: 0.5)
+            #expect(world.alerts == ["Claude Waiting: sample | Title a"])
+
+            try world.changeThread("b") { $0.snoozedUntil = Date().timeIntervalSince1970 + 3600 }
+            world.store.t3Threads.checkNow(sessions: world.store.sessions)
+            try await world.wait("snoozed") { world.row("b") == nil }
+            try await turn("b")
+            #expect(world.alerts == [])
+            try await turn("b", "PermissionRequest", "waiting")
+            #expect(world.alerts == ["Claude Waiting: sample | Title b"])
+            #expect(world.row("b")?.status == "waiting")
+        }
+    }
+
+    @Test("A turn ended by an API error shows as failed and alerts, in Terminal and in T3")
+    func apiError() async throws {
+        try await withWorld { world in
+            try world.setThread("a", finished("Title a"))
+            try world.startClaude("s", thread: "a")
+            try world.startClaude("terminal")
+            try await world.wait("T3's title") { world.row("a")?.summary == "Title a" }
+            for (session, thread, body) in [("s", "a", "Title a"), ("terminal", nil, "Refactor the parser")] as [(String, String?, String)] {
+                try world.hook("UserPromptSubmit", "running", session: session, thread: thread, ["prompt": "Refactor the parser"])
+                try await world.wait("running") { world.store.sessions[session]?.status == "running" }
+                world.forgetAlerts()
+                // As sent by Claude Code 2.1.358
+                try world.hook("StopFailure", "failed", session: session, thread: thread,
+                               ["error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"])
+                try await world.wait("failed") { world.store.rows[session]?.status == "failed" }
+                #expect(world.alerts == ["Claude Failed: sample | \(body)"])
+            }
+            try await world.pass(seconds: 3)
+            #expect(world.store.rows["s"]?.status == "failed")
+            let clearable = clearableRows(world.store.rows, sessions: world.store.sessions)
+            #expect(Set(clearable) == ["s", "terminal"])
+            // A background agent goes on, also after the app has rewritten the file
+            world.store.saveSettings()
+            try world.hook("PreToolUse", "running", session: "terminal", ["tool_name": "Bash", "agent_id": "helper"])
+            try await world.pass(seconds: 0.5)
+            #expect(world.store.rows["terminal"]?.status == "failed")
+            try world.hook("UserPromptSubmit", "running", session: "terminal", ["prompt": "Once more please"])
+            try await world.wait("running again") { world.store.rows["terminal"]?.status == "running" }
         }
     }
 

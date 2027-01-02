@@ -8,7 +8,7 @@ This document covers the internal architecture decisions, data flows, and hard-w
 
 ### How Claude Code hooks work
 
-Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, SubagentStop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
+Claude Code fires hooks at lifecycle events (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Stop, StopFailure, SubagentStop, SessionEnd). Each hook is a shell command configured in `~/.claude/settings.json`. Claude passes a JSON payload via stdin containing fields like `session_id`, `cwd`, `hook_event_name`, `tool_name`, etc.
 
 ### The hook chain
 
@@ -159,9 +159,9 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - Each call costs about 0.5 s of CPU. It runs for every project in the list when the popover opens and every 30 seconds, and for one project 2 seconds after one of its sessions changes. Projects with nothing to show are asked about every 5 minutes. If T3 is closed, one call finds out for all of them.
 - T3 leaves threads that work as another thread's subagent, and side chats, out of its list. They have a row only while their Claude runs.
 
-**Live rows.** `rowsWithT3Threads` also gives each T3 session its thread's title, and corrects its status (`liveStatus`), because no hook AgentPulse uses reports that a turn failed or was interrupted. These changes exist only in `rows`: the status file and alerts keep the hook's status. Alerts use the title too (`alertBody`).
+**Live rows.** `rowsWithT3Threads` also gives each T3 session its thread's title, and corrects its status (`liveStatus`), because no hook reports that a turn was interrupted, and `StopFailure` covers only API errors. These changes exist only in `rows`: the status file and alerts keep the hook's status. Alerts use the title too (`alertBody`).
 
-- T3 only overrides "running" and "done", and only with failed, stopped, done or starting. A hook's "waiting" always stays. T3's own "running" and "waiting" are ignored, because the hook knows sooner.
+- T3 only overrides "running" and "done", and only with failed, stopped, done or starting. A hook's "waiting" always stays, and its "failed" only gives way to "starting". T3's own "running" and "waiting" are ignored, because the hook knows sooner.
 - "Starting" never replaces "running": a message queued while Claude works gives T3's thread the status of the queued run.
 - An answer counts only if T3 was asked at least 2 seconds after the session's last hook event. T3 updates its list a moment after the hook runs, so an earlier answer may describe the previous turn. If a check ran too early, `nextT3Check` repeats it once those 2 seconds are up.
 - If T3 stops answering, live rows keep a failed, stopped or done status until the next hook event, but not "starting".
@@ -182,6 +182,7 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - Only one row has the focus: focusing a Terminal session ends a thread's focus, and the other way round. If a thread's focus couldn't be cleared, the Terminal session's wins. Settling or dismissing a thread ends its focus. Its pin and name stay.
 - Dismissing only hides the thread in AgentPulse, until a run that started after the dismissal (`startedAt` in T3's database, or in T3's list a new `latestRunId` that isn't about to start; a message already queued counts once it runs). Its session isn't touched. A thread that T3's list lacks can't be followed, so its session is removed instead, as for Terminal.
 - Snoozed threads are hidden until `snoozedUntil`, unless they need the user.
+- Alerts follow the list: `isHidden` decides for both, so a hidden thread sends none. T3 reports a dismissed thread's next run a few seconds late, so its alerts are held until then and sent if the status is still the same (`sendHeldAlerts`).
 - If any part of the file can't be read, it is copied aside and the rest is kept. If it can't be opened or saved, a change is refused with an alert: a name written only to the session would be undone by the older one here. Deleting the status file doesn't reset these choices: delete this file too.
 
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
@@ -247,12 +248,13 @@ PostToolUse       → "running"     (captures tool activity)
 PostToolUseFailure→ "running"     (ends "waiting" if this tool asked)
 PermissionRequest → "waiting"     (notification sent)
 Stop              → "done"        (notification sent, session still alive in terminal)
+StopFailure       → "failed"      (notification sent; fires instead of Stop when an API error, such as a usage limit, ends the turn)
 SubagentStop      → unchanged     (ends "waiting" if that subagent held the last open prompt)
   ↕ user types another prompt → back to "running"
 SessionEnd       → "closed"      (recorded to history, then removed from active sessions)
 ```
 
-**Critical distinction:** "done" = Claude finished its current turn, waiting for user input. "Closed" = session truly exited (`/exit`, Ctrl+C, terminal closed). History only records on "closed", not "done".
+**Critical distinction:** "done" = Claude finished its current turn, waiting for user input. "Failed" = an error ended the turn; otherwise it is treated like "done" (`isFinished`): cleared, tiled and removed the same way. "Closed" = session truly exited (`/exit`, Ctrl+C, terminal closed). History only records on "closed", not "done".
 
 ### Session history and resume
 
@@ -415,7 +417,7 @@ Each event type has its own configurable sound stored in settings:
 | Event | Setting | Default | Purpose |
 |---|---|---|---|
 | Waiting (needs permission) | `waiting_sound` | Purr | Gentle attention nudge |
-| Done (finished) | `done_sound` | Glass | Satisfying completion chime |
+| Done (finished or failed) | `done_sound` | Glass | Satisfying completion chime |
 
 Sounds are played via:
 - **With banner**: terminal-notifier `-sound` flag or osascript `sound name` parameter
@@ -500,7 +502,7 @@ PreToolUse → PermissionRequest → [user answers: no hook] → [tool runs] →
 
 `PreToolUse` fires *before* the prompt, so it can't signal approval. Two mechanisms cover the gap:
 
-1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. Background subagents outlive the turn, so their prompts survive a new prompt or a compaction, and also `Stop` if its `background_tasks` still lists them. Everything else is cleared when a turn starts or ends. `SubagentStop` clears that subagent's prompts; it also fires for Claude's internal helpers, even after `Stop`, so it changes nothing else. A call is also cleared by the same agent starting another tool more than 2 seconds later (the earlier call was denied).
+1. **Matching (`track_permissions` in update_status.py).** Tools can run side by side, especially in subagents, so a tool event only ends "waiting" if it belongs to the call that asked. `open_tools` and `pending_permissions` in each session record this. `PermissionRequest` carries no `tool_use_id`, so it is taken from the matching `PreToolUse`. Background subagents outlive the turn, so their prompts survive a new prompt or a compaction, and also `Stop` if its `background_tasks` still lists them. `StopFailure` has no such list, so they survive that too. `turn_failed` then remembers the failure: once the prompt is answered, or while such an agent works on, the session shows "failed" until the next turn or an event from Claude itself. Everything else is cleared when a turn starts or ends. `SubagentStop` clears that subagent's prompts; it also fires for Claude's internal helpers, even after `Stop`, so it changes nothing else. A call is also cleared by the same agent starting another tool more than 2 seconds later (the earlier call was denied).
 2. **Asking Claude (`PermissionWatch` and `ClaudeStatusPoller`).** While a prompt is outstanding, the app runs `claude agents --json` (about 40 ms) every second, or every 3 seconds once approved. After Claude has reported "waiting", "busy" means approved and "idle" means dismissed. "Busy" is ignored until then, because some hosts may not report prompts.
 
 If `claude` isn't in a standard install location, or the command fails, the app relies on the hooks alone: an approved tool then shows "waiting" until it finishes.

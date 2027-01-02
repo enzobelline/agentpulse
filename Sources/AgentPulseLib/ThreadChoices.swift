@@ -129,14 +129,20 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
 
 // MARK: - Rows
 
-/// The rows the user wants to see, with their names. Left out are dismissed
-/// threads, and snoozed ones until their snooze ends or they need the user.
+/// Whether the user doesn't want to see or hear about a thread for now: it is
+/// dismissed, or it is snoozed and doesn't need them. `status` is its row's.
+public func isHidden(_ thread: String, status: String, list: T3ThreadList, choices: ThreadChoices,
+                     now: TimeInterval) -> Bool {
+    choices.isDismissed(thread)
+        || status != "waiting" && list.threads.contains { $0.threadId == thread && $0.isSnoozed(now: now) }
+}
+
+/// The rows the user wants to see, with their names.
 public func rowsAsChosen(_ rows: [String: Session], list: T3ThreadList, choices: ThreadChoices,
                          now: TimeInterval) -> [String: Session] {
-    let snoozed = Set(list.threads.filter { $0.isSnoozed(now: now) }.map(\.threadId))
-    return rows.compactMapValues { row in
+    rows.compactMapValues { row in
         guard let thread = row.t3Thread else { return row }
-        if choices.isDismissed(thread) || snoozed.contains(thread) && row.status != "waiting" { return nil }
+        if isHidden(thread, status: row.status, list: list, choices: choices, now: now) { return nil }
         var row = row
         if let name = choices.threads[thread]?.name { row.displayName = name.isEmpty ? nil : name }
         return row

@@ -32,6 +32,15 @@ struct PermissionWatchTests {
         #expect(check(&watch, session("waiting"), "idle") == "done")
     }
 
+    @Test("After a failed turn, idle → failed")
+    func idleAfterFailure() {
+        var watch = PermissionWatch()
+        var failed = session("waiting")
+        failed.turnFailed = true
+        _ = check(&watch, failed, "waiting")
+        #expect(check(&watch, failed, "idle") == "failed")
+    }
+
     @Test("Busy or idle proves nothing until Claude has reported the prompt")
     func unconfirmed() {
         var watch = PermissionWatch()

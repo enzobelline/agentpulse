@@ -92,6 +92,31 @@ public func alertBody(for session: Session, t3Title: String?) -> String? {
     return [session.displayName, t3Title].compactMap { $0 }.first { !$0.isEmpty } ?? session.summary
 }
 
+public struct SessionAlert: Equatable, Sendable {
+    public var title: String
+    public var body: String
+    public var sound: String
+}
+
+/// The alert for a session whose status was `oldStatus`, or nil if the change
+/// isn't worth one. `isHidden` is whether the user hid its T3 thread.
+public func sessionAlert(for session: Session, oldStatus: String?, t3Title: String?, isHidden: Bool,
+                         settings: Settings) -> SessionAlert? {
+    guard session.status != oldStatus, !isHidden else { return nil }
+    let body = alertBody(for: session, t3Title: t3Title)
+    switch session.status {
+    case "waiting":
+        return SessionAlert(title: "Claude Waiting: \(session.name)", body: body ?? "Needs your permission",
+                            sound: settings.waitingSound)
+    case "done":
+        return SessionAlert(title: "Claude Done: \(session.name)", body: body ?? "Finished", sound: settings.doneSound)
+    case "failed":
+        return SessionAlert(title: "Claude Failed: \(session.name)", body: body ?? "Stopped by an error", sound: settings.doneSound)
+    default:
+        return nil
+    }
+}
+
 /// How many rows have each status, for the footer. Statuses without rows, and
 /// rows without a known status, are left out.
 public func statusCounts(_ rows: [String: Session]) -> [(status: String, count: Int)] {

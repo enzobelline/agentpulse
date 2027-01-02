@@ -39,6 +39,8 @@ public struct Session: Codable {
     public var contextPct: Double?
     public var openTools: [ToolCall]?
     public var pendingPermissions: [ToolCall]?
+    /// Whether an error ended the turn, even if a background agent goes on.
+    public var turnFailed: Bool?
     /// The T3 thread this session belongs to. The hook sets it only when the
     /// T3 app itself started Claude. Never resume such a session in Terminal.
     public var t3Thread: String?
@@ -62,6 +64,7 @@ public struct Session: Codable {
         case contextPct = "context_pct"
         case openTools = "open_tools"
         case pendingPermissions = "pending_permissions"
+        case turnFailed = "turn_failed"
         case t3Thread = "t3_thread"
     }
 

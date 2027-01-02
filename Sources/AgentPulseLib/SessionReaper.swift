@@ -83,7 +83,7 @@ public func wouldDetectChange(lastSeenMtime: TimeInterval, currentMtime: TimeInt
 
 // MARK: - TTL Expiry
 
-/// Returns keys of "done" sessions whose updatedAt is older than the TTL.
+/// Returns keys of finished sessions whose updatedAt is older than the TTL.
 /// Sessions the user marked (pinned, focused or renamed) never expire:
 /// clearing one would discard that choice while Claude is still open. They
 /// still go away when their process exits (see `reapStaleSessions`), which
@@ -99,7 +99,7 @@ public func expiredSessionKeys(
     guard ttlMinutes > 0 else { return [] }
     let ttlSeconds = TimeInterval(ttlMinutes * 60)
     return sessions.compactMap { (key, session) -> String? in
-        guard session.status == "done" else { return nil }
+        guard isFinished(session.status) else { return nil }
         guard now - session.updatedAt >= ttlSeconds else { return nil }
         let isMarked = key == championSession || pinnedSessions.contains(key)
             || !(session.displayName ?? "").isEmpty
@@ -121,14 +121,14 @@ public func isProcessAlive(_ pid: Int, lastSeen: TimeInterval) -> Bool {
 
 /// Check if sessions with stored PIDs are still alive.
 /// - Running/waiting sessions with dead PIDs are marked as done.
-/// - Done sessions with dead PIDs are removed entirely.
+/// - Finished sessions with dead PIDs are removed entirely.
 /// The caller is responsible for persisting any changes.
 public func reapStaleSessions(_ sessions: [String: Session]) -> [String: Session] {
     var result = sessions
     for (key, session) in sessions {
         guard let pid = session.pid else { continue }
         if !isProcessAlive(pid, lastSeen: session.updatedAt) {
-            if session.status == "done" {
+            if isFinished(session.status) {
                 result.removeValue(forKey: key)
             } else if session.status == "running" || session.status == "waiting" {
                 result[key]?.status = "done"

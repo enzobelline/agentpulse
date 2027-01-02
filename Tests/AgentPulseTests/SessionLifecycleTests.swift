@@ -124,6 +124,15 @@ struct SessionLifecycleTests {
         #expect(expired.isEmpty)
     }
 
+    @Test("A failed session goes when Claude exits or the TTL passes, like a done one")
+    func failedGoes() {
+        let failed = ["s1": session(status: "failed", pid: 999999, summary: "Real work", updatedAt: 1000)]
+        #expect(reapStaleSessions(failed).isEmpty)
+        #expect(reapStaleSessions(["s1": session(status: "failed", pid: Int(getpid()))])["s1"]?.status == "failed")
+        #expect(expiredSessionKeys(failed, ttlMinutes: 5, now: 1300) == ["s1"])
+        #expect(expiredSessionKeys(failed, ttlMinutes: 5, now: 1299).isEmpty)
+    }
+
     @Test("Done session exactly at TTL boundary → expired")
     func ttlExactBoundary() {
         let now: TimeInterval = 100_000

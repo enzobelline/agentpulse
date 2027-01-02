@@ -164,4 +164,29 @@ struct DisplayLabelsTests {
     func autoClearDays(minutes: Int, expected: String) {
         #expect(autoClearLabel(minutes) == expected)
     }
+
+    // MARK: - sessionAlert
+
+    private func alert(_ status: String, from old: String?, summary: String? = "Fix the bug", isHidden: Bool = false) -> SessionAlert? {
+        sessionAlert(for: Session(name: "p", status: status, updatedAt: 0, summary: summary), oldStatus: old,
+                     t3Title: nil, isHidden: isHidden, settings: Settings(waitingSound: "Tink", doneSound: "Pop"))
+    }
+
+    @Test("Waiting and done sessions alert once, with their own sound")
+    func alerts() {
+        #expect(alert("waiting", from: "running") == SessionAlert(title: "Claude Waiting: p", body: "Fix the bug", sound: "Tink"))
+        #expect(alert("done", from: "waiting") == SessionAlert(title: "Claude Done: p", body: "Fix the bug", sound: "Pop"))
+        #expect(alert("failed", from: "running") == SessionAlert(title: "Claude Failed: p", body: "Fix the bug", sound: "Pop"))
+        #expect(alert("done", from: nil, summary: nil)?.body == "Finished")
+        #expect(alert("waiting", from: nil, summary: nil)?.body == "Needs your permission")
+        #expect(alert("done", from: "done") == nil)
+        #expect(alert("waiting", from: "waiting") == nil)
+        #expect(alert("running", from: "done") == nil)
+    }
+
+    @Test("Hidden threads never alert")
+    func hiddenAlerts() {
+        #expect(alert("waiting", from: "running", isHidden: true) == nil)
+        #expect(alert("done", from: "running", isHidden: true) == nil)
+    }
 }

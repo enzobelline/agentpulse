@@ -37,7 +37,9 @@ final class World {
         var relationship: String?
     }
 
-    var store: SessionStore
+    private(set) var store: SessionStore
+    /// Titles and texts of the alerts the app would have shown.
+    private(set) var alerts: [String] = []
     private(set) var threads: [String: Thread] = [:]
     private var database: OpaquePointer?
     let project: String
@@ -69,7 +71,14 @@ final class World {
             (run_id TEXT, thread_id TEXT, ordinal INTEGER, status TEXT, completed_at TEXT, payload_json TEXT)
             """)
         try writeList()
+        recordAlerts()
     }
+
+    private func recordAlerts() {
+        store.showBanner = { [weak self] alert, _, _, _ in self?.alerts.append("\(alert.title) | \(alert.body)") }
+    }
+
+    func forgetAlerts() { alerts = [] }
 
     /// Lets questions to T3 end before removing the folder.
     func close() async throws {
@@ -206,10 +215,11 @@ final class World {
     func restartApp() {
         store.saveBackup()
         store = SessionStore()
+        recordAlerts()
     }
 
     /// Does what the app's timer does, until `condition` holds.
-    func wait(_ what: Comment, seconds: TimeInterval = 10, line: SourceLocation = #_sourceLocation,
+    func wait(_ what: Comment, seconds: TimeInterval = 30, line: SourceLocation = #_sourceLocation,
               until condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while true {
@@ -221,6 +231,15 @@ final class World {
             }
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    /// Waits until the app has asked T3 for its list and read its database
+    /// again, and taken in both answers.
+    func waitForNews() async throws {
+        let now = Date().timeIntervalSince1970, calls = callsToT3.count
+        store.t3Threads.checkNow(sessions: store.sessions)
+        try await wait("news from T3", seconds: 30) { callsToT3.count > calls && store.t3Threads.databaseReadAt > now }
+        try await pass(seconds: 0.5)
     }
 
     /// Keeps going for a while, to see that nothing changes.
