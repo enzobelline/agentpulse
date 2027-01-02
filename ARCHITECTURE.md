@@ -182,7 +182,7 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - Only one row has the focus: focusing a Terminal session ends a thread's focus, and the other way round. If a thread's focus couldn't be cleared, the Terminal session's wins. Settling or dismissing a thread ends its focus. Its pin and name stay.
 - Dismissing only hides the thread in AgentPulse, until a run that started after the dismissal (`startedAt` in T3's database, or in T3's list a new `latestRunId` that isn't about to start; a message already queued counts once it runs). Its session isn't touched. A thread that T3's list lacks can't be followed, so its session is removed instead, as for Terminal.
 - Snoozed threads are hidden until `snoozedUntil`, unless they need the user.
-- Alerts follow the list: `isHidden` decides for both, so a hidden thread sends none. T3 is only asked now and then, so a run that ends within a few seconds of bringing a thread back may still end silently.
+- Alerts follow the list: `isHidden` decides for both, so a hidden thread sends none. T3 reports a dismissed thread's next run a few seconds late, so its alerts are held until then and sent if the status is still the same (`sendHeldAlerts`).
 - If any part of the file can't be read, it is copied aside and the rest is kept. If it can't be opened or saved, a change is refused with an alert: a name written only to the session would be undone by the older one here. Deleting the status file doesn't reset these choices: delete this file too.
 
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
