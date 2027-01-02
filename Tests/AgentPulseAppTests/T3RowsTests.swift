@@ -90,6 +90,17 @@ struct T3RowsTests {
             try world.changeThread("fine") { $0.openedAt = Date().timeIntervalSince1970 + 1 }
             try await world.wait("opened again") { world.label("fine") == nil }
 
+            // Choosing it again clears the label, and it stays cleared
+            let actions = SessionActions(store: world.store)
+            let row = try #require(world.row("fine"))
+            actions.markAsNew(row)
+            #expect(world.label("fine") == .new)
+            actions.clearLabel(row)
+            try await world.pass(seconds: 3.5)
+            #expect(world.label("fine") == nil)
+            actions.markAsNew(row)
+            #expect(world.label("fine") == .new)
+
             // So do a new run and settling
             world.store.t3Threads.markAsNew("fine", failed: false)
             world.store.t3Threads.markAsNew("broken", failed: true)

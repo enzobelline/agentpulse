@@ -102,7 +102,7 @@ final class T3ThreadStore {
         changeLabels { $0.mark(thread, as: failed ? .failed : .new, now: $1) }
     }
 
-    /// Call when the user opens a thread from AgentPulse.
+    /// Call when the user opens a thread from AgentPulse, or clears its label.
     func markOpened(_ thread: String) {
         changeLabels { $0.open(thread, now: $1) }
     }

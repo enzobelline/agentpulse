@@ -11,7 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   label, or a red "Failed" one. They sort below threads that need you and above
   running ones, and the menu bar counts them, such as "2 new". Opening the
   thread in T3 or AgentPulse, running it again or settling it clears the label.
-  Right-click and choose "Mark as New" to bring it back. Only threads that
+  Right-click and choose "Mark as New" to bring it back, or to clear it without
+  opening the thread: it is ticked while there is a label. Only threads that
   finish after this update get a label. Finished threads without one sort at
   the bottom, even while their Claude is still open.
 - Pins, the focus and names of T3 threads now stay when T3 stops and restarts
