@@ -1,7 +1,8 @@
 /// PrivateFiles.swift
 ///
-/// The files shared with update_status.py hold prompts, so other accounts on
-/// the Mac must not be able to read them, their temporary files or their copies.
+/// The files shared with update_status.py and the saved workspaces hold prompts,
+/// so other accounts on the Mac must not be able to read them, their temporary
+/// files or their copies.
 
 import Foundation
 
@@ -18,7 +19,7 @@ func writePrivately(_ data: Data, to path: String) -> Bool {
 }
 
 /// Replaces a file in one step with one that only the user can read.
-func replacePrivately(_ path: String, with data: Data) -> Bool {
+public func replacePrivately(_ path: String, with data: Data) -> Bool {
     let temporary = path + ".tmp"
     return writePrivately(data, to: temporary) && rename(temporary, path) == 0
 }

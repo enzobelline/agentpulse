@@ -44,10 +44,7 @@ final class WorkspaceManager {
     /// Goes up with every write, so an open list can reload.
     private(set) var changeCount = 0
 
-    private let filePath: String = {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return "\(home)/.claude/agentpulse-workspaces.json"
-    }()
+    private let filePath = Constants.workspacesFile
 
     // MARK: - CRUD
 
@@ -220,7 +217,7 @@ final class WorkspaceManager {
     private func persist(_ workspaces: [WorkspaceSnapshot]) {
         let file = WorkspaceFile(workspaces: workspaces)
         guard let data = try? JSONEncoder().encode(file) else { return }
-        try? data.write(to: URL(fileURLWithPath: filePath), options: .atomic)
+        _ = replacePrivately(filePath, with: data)  // it holds prompts
         changeCount += 1
     }
 

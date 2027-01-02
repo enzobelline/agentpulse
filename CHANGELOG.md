@@ -20,10 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   treated as plain text, including in resume commands and new worktrees.
 - Session summaries can no longer run AppleScript through the basic
   notifications used when `terminal-notifier` isn't installed.
-- Other accounts on the same Mac could read `~/.claude/session-status.json`,
-  which contains parts of your prompts. It is now private to you, like its
-  copies and the history file. Files that already exist are made private when
-  AgentPulse starts.
+- Other accounts on the same Mac could read `~/.claude/session-status.json` and
+  your saved workspaces, which contain parts of your prompts. They are now
+  private to you, like their copies and the history file. Files that already
+  exist are made private when AgentPulse starts.
 
 ### Fixed
 - Text cut in the middle of an emoji could freeze the session list, then wipe

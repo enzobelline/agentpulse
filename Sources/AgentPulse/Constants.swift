@@ -14,6 +14,8 @@ enum Constants {
         return "\(home)/.claude"
     }()
 
+    static let workspacesFile = "\(claudeDir)/agentpulse-workspaces.json"
+
     /// Written by T3; its thread links need it.
     static let t3EnvironmentFile: String = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
