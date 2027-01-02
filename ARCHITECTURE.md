@@ -260,7 +260,7 @@ SessionEnd       → "closed"      (recorded to history, then removed from activ
 
 History lives in `~/.claude/session-history.json`, newest first, up to 50 entries. Sessions without a real prompt are skipped. Two writers share it:
 
-- **`update_status.py`, on SessionEnd:** saves the entry, then scans the transcript and adds cost, model, turns and context %. The entry goes first because SessionEnd hooks get about 1.5 seconds in total and a long transcript could use that up.
+- **`update_status.py`, on SessionEnd:** saves the entry, then scans the transcript and adds cost, model, turns and context %. The entry goes first because SessionEnd hooks get about 1.5 seconds in total and a long transcript could use that up. Claude Code writes one reply over several transcript lines and repeats the same usage on each, so cost and turns count each `message.id` once. Turns are therefore Claude's replies, including those between tool calls, not prompts.
 - **The Swift app, when the reaper finds a dead process:** covers exits where SessionEnd never fired. It keeps any cost, model and custom name already stored for that session.
 
 `session-shadow.json` is the safety net. The hook keeps a copy of each session there, with its process ID, and removes it only once the history entry is saved. A session can leave the list first (auto-clear, dismissal), so the app checks every 10 seconds for copies whose process has died and records them (`ShadowFile`, `recordLeftovers`). Copies stay while the process is alive, and for 30 days otherwise.

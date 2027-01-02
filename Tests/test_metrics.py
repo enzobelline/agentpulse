@@ -28,12 +28,16 @@ import update_status  # noqa: E402
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _assistant_line(model, input_t=0, out_t=0, cache_w=0, cache_r=0, ts="2026-04-22T10:00:00Z"):
-    """Construct one JSONL line matching the transcript's assistant-message shape."""
+def _assistant_line(model, input_t=0, out_t=0, cache_w=0, cache_r=0, ts="2026-04-22T10:00:00Z", **message):
+    """Construct one JSONL line matching the transcript's assistant-message shape.
+
+    Extra keywords, such as id, go into the message.
+    """
     return json.dumps({
         "type": "assistant",
         "timestamp": ts,
         "message": {
+            **message,
             "model": model,
             "usage": {
                 "input_tokens": input_t,
@@ -417,6 +421,44 @@ class ComputeFinalMetricsTests(unittest.TestCase):
         _write_jsonl_for(sid, lines, self._project)
         result = update_status.compute_final_metrics(sid)
         self.assertEqual(result["turn_count"], 5)
+
+    def _finals(self, *lines):
+        _write_jsonl_for("sess-repeats", lines, self._project)
+        result = update_status.compute_final_metrics("sess-repeats")
+        return result["final_cost"], result["turn_count"]
+
+    def test_message_over_several_lines_counts_once(self):
+        # 1M Opus input tokens cost $5
+        line = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_1")
+        other = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_2")
+        self.assertEqual(self._finals(line, line, line, other, other), (10.0, 2))
+
+    def test_repeats_apart_from_each_other_count_once(self):
+        first = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_1")
+        second = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_2")
+        tool_result = json.dumps({"type": "user", "content": "result"})
+        self.assertEqual(self._finals(first, tool_result, second, first), (10.0, 2))
+
+    def test_last_line_of_a_message_wins(self):
+        self.assertEqual(self._finals(
+            _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_1"),
+            _assistant_line("claude-opus-4-7", input_t=2_000_000, id="msg_1"),
+        ), (10.0, 1))
+
+    def test_model_and_context_come_from_the_last_line(self):
+        opus = _assistant_line("claude-opus-4-7", input_t=1_000_000, id="msg_1")
+        haiku = _assistant_line("claude-haiku-4-5", input_t=100_000, id="msg_2")
+        _write_jsonl_for("sess-models", [opus, haiku, opus], self._project)
+        result = update_status.compute_final_metrics("sess-models")
+        self.assertEqual(result, {
+            "final_cost": 5.1, "final_context_pct": 100.0, "model": "claude-opus-4-7", "turn_count": 2,
+        })
+
+    def test_lines_without_a_usable_id_each_count(self):
+        for message in ({}, {"id": None}, {"id": ""}, {"id": 7}, {"id": ["msg_1"]}, {"id": {}}):
+            with self.subTest(message=message):
+                line = _assistant_line("claude-opus-4-7", input_t=1_000_000, **message)
+                self.assertEqual(self._finals(line, line), (10.0, 2))
 
     def test_ignores_non_assistant_lines(self):
         sid = "sess-mixed-types"
