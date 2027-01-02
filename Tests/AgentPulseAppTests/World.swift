@@ -255,10 +255,8 @@ final class World {
         let rows = store.rows
         return store.t3Threads.labels(of: rows).first { rows[$0.key]?.t3Thread == thread }?.value
     }
-    var newCount: String? {
-        let rows = store.rows
-        return newCountText(rows, labels: store.t3Threads.labels(of: rows))
-    }
+    /// The number in the menu bar's badge.
+    var justFinished: Int { store.t3Threads.justFinished(in: store.rows).count }
     /// The rows' threads, or keys for Terminal sessions, in the list's order.
     var order: [String] {
         let rows = store.rows

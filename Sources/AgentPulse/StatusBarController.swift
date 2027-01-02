@@ -13,6 +13,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
     private var globalHotkey: GlobalHotkey?
     private var animationTimer: Timer?
     private let transcriptWatcher = TranscriptWatcher()
+    private var title = MenuBarTitle() { didSet { if title != oldValue { showTitle() } } }
 
     init(store: SessionStore) {
         self.store = store
@@ -20,7 +21,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         self.popover = NSPopover()
         super.init()
 
-        statusItem.button?.title = Constants.iconSleeping
+        showTitle()
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover(_:))
 
@@ -52,6 +53,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             // NSPopover's .transient behavior can't detect outside clicks.
             NSApp.activate(ignoringOtherApps: true)
             store.t3Threads.checkNow(sessions: store.sessions)
+            title.isBadgeHidden = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
@@ -106,6 +108,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         // waits up to ~1s for the next animation-timer tick.
         MainActor.assumeIsolated {
             endPopoverHold()
+            store.t3Threads.markSeen(store.rows)
             updateTitle()
         }
     }
@@ -155,12 +158,7 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
 
         let rows = store.rows
         let labels = store.t3Threads.labels(of: rows)
-        let newCount = newCountText(rows, labels: labels)
         let all = menuBarRows(rows)
-        guard !all.isEmpty else {
-            statusItem.button?.title = [Constants.iconSleeping, newCount].compactMap { $0 }.joined(separator: " ")
-            return
-        }
 
         let pinned = store.pinnedKeys(in: rows)
         let sorted = AgentPulseLib.sortedByPriority(
@@ -198,13 +196,12 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             allParts.append("\(icon) \(sym)")
         }
 
-        if overflow > 0 {
-            allParts.append("(\(overflow))")
-        }
+        title = MenuBarTitle(sessions: allParts, more: overflow, finished: store.t3Threads.justFinished(in: rows).count)
+    }
 
-        if let newCount { allParts.append(newCount) }
-
-        statusItem.button?.title = allParts.joined(separator: " ")
+    private func showTitle() {
+        statusItem.button?.attributedTitle = title.attributed
+        statusItem.button?.setAccessibilityLabel(title.spoken)
     }
 
     private func iconFor(_ s: Session) -> String {

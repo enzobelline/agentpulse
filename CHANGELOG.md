@@ -9,7 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - T3 threads that finished and that you haven't opened since show a blue "New"
   label, or a red "Failed" one. They sort below threads that need you and above
-  running ones, and the menu bar counts them, such as "2 new". Opening the
+  running ones, and a blue badge in the menu bar counts them. Opening
+  AgentPulse clears the badge, and the labels go when you close it. Opening the
   thread in T3 or AgentPulse, running it again or settling it clears the label.
   Right-click and choose "Mark as New" to bring it back, or to clear it without
   opening the thread: it is ticked while there is a label. Only threads that
