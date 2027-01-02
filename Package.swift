@@ -23,5 +23,10 @@ let package = Package(
             dependencies: ["AgentPulseLib"],
             path: "Tests/AgentPulseTests"
         ),
+        .testTarget(
+            name: "AgentPulseAppTests",
+            dependencies: ["AgentPulse", "AgentPulseLib"],
+            path: "Tests/AgentPulseAppTests"
+        ),
     ]
 )

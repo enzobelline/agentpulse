@@ -468,6 +468,8 @@ Examples:
 - `detectStatusTransitions()` — compares old/new session snapshots for notification triggers
 - `pickUnusedWord()`, `worktreeLineage()`, `groupKey()` — pure from the start
 
+**End-to-end checks.** `Tests/AgentPulseAppTests` runs the app's own `SessionStore` and the real hook script, with a stand-in for the `t3` command and a made-up database like T3's. `World` puts all of it in a temporary home folder (`CFFIXED_USER_HOME`) and stops if the app would use the real one. The tests call `everySecond()` in place of the timer. They cover what happens between files, hook, T3 and list, but not how rows look, clicks, or T3 itself: list those as manual steps.
+
 ## Cross-Space Window Attach
 
 ### Problem

@@ -380,19 +380,21 @@ final class SessionStore {
         // 1-second timer as fallback + spinner/duration refresh driver
         // Use .common mode so the timer fires even while NSMenu is open
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.checkForFileChanges()
-                self?.reapStaleSessions()
-                self?.clearExpiredSessions()
-                self?.recordLeftoverSessions()
-                self?.checkPendingPermissions()
-                self?.checkT3Threads()
-                self?.file.flushBackup()
-                self?.delegate?.sessionStoreDidUpdate()
-            }
+            MainActor.assumeIsolated { self?.everySecond() }
         }
         RunLoop.current.add(timer, forMode: .common)
         refreshTimer = timer
+    }
+
+    func everySecond() {
+        checkForFileChanges()
+        reapStaleSessions()
+        clearExpiredSessions()
+        recordLeftoverSessions()
+        checkPendingPermissions()
+        checkT3Threads()
+        file.flushBackup()
+        delegate?.sessionStoreDidUpdate()
     }
 
     func stopWatching() {

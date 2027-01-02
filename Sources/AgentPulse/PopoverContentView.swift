@@ -563,7 +563,7 @@ struct SessionRowView: View {
         }
     }
 
-    @ViewBuilder private var sessionMenu: some View {
+    @ViewBuilder var sessionMenu: some View {
         // Inline section, not a Menu submenu: SwiftUI submenus inside a
         // .contextMenu don't reliably expand when hosted in a menubar
         // popover.
