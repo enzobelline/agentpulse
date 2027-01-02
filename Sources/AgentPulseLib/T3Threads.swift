@@ -174,6 +174,15 @@ public func isFinished(_ status: String) -> Bool {
 /// T3 updates its own list a moment after Claude's hook runs.
 public let t3ListDelay: TimeInterval = 2
 
+/// When to ask T3 about a project again, having asked at `now`. `caughtUpAt` is
+/// when T3's list caught up with the last change to one of its sessions: an
+/// answer from before that can't be relied on, so ask again right then.
+public func nextT3Check(after now: Date, caughtUpAt: Date?, interval: TimeInterval) -> Date {
+    let regular = now.addingTimeInterval(interval)
+    guard let caughtUpAt, caughtUpAt > now else { return regular }
+    return min(caughtUpAt, regular)
+}
+
 /// What a live row should show. Hooks don't report that a turn failed or was
 /// stopped, and T3 knows when the next one is queued. Everything else is left to
 /// the hook, which is faster.
@@ -219,6 +228,8 @@ public func rowsWithT3Threads(
         guard let thread = session.t3Thread.flatMap({ threads[$0] }) else { return session }
         var row = session
         row.status = liveStatus(of: session, thread: thread, askedAt: askedAt[thread.projectId])
+        // Starting is brief, so without news from T3 it is soon wrong
+        if row.status == "starting", outOfDate.contains(thread.projectId) { row.status = session.status }
         if !thread.title.isEmpty { row.summary = thread.title }
         return thread.settled && isFinished(row.status) ? nil : row
     }
@@ -238,6 +249,12 @@ public func rowsWithT3Threads(
         rows[keptRowPrefix + thread.threadId] = row
     }
     return rows
+}
+
+/// The rows "Clear Done" removes. Kept rows stay until they are settled in T3,
+/// and a session stays if it is starting, or if its hook says it is busy.
+public func clearableRows(_ rows: [String: Session], sessions: [String: Session]) -> [String] {
+    rows.filter { isFinished($0.value.status) && sessions[$0.key]?.status == "done" }.map(\.key)
 }
 
 /// The rows worth space in the menu bar: every session, and kept threads only

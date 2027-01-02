@@ -30,6 +30,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - T3 threads that failed, or that you stopped, say so instead of "done" or
   "running", and ones about to run say "starting". While Claude is open this
   can take about half a minute.
+- Opening Rename and leaving the suggested text unchanged no longer saves it as
+  the session's name.
 - One T3 thread that AgentPulse can't read no longer stops the whole list from
   updating.
 - Clicking a T3 thread, or its notification, opens that thread in T3. It used

@@ -163,7 +163,8 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 
 - T3 only overrides "running" and "done", and only with failed, stopped, done or starting. A hook's "waiting" always stays. T3's own "running" and "waiting" are ignored, because the hook knows sooner.
 - "Starting" never replaces "running": a message queued while Claude works gives T3's thread the status of the queued run.
-- An answer counts only if T3 was asked at least 2 seconds after the session's last hook event. T3 updates its list a moment after the hook runs, so an earlier answer may describe the previous turn.
+- An answer counts only if T3 was asked at least 2 seconds after the session's last hook event. T3 updates its list a moment after the hook runs, so an earlier answer may describe the previous turn. If a check ran too early, `nextT3Check` repeats it once those 2 seconds are up.
+- If T3 stops answering, live rows keep a failed, stopped or done status until the next hook event, but not "starting".
 
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
 

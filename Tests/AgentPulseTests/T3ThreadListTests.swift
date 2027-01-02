@@ -196,6 +196,43 @@ struct T3ThreadListTests {
         #expect(liveRow("running", thread("a", status: "failed"), askedAt: 3)?.status == "failed")
     }
 
+    @Test("A check made too soon after a change is repeated once T3 has caught up")
+    func checkAgain() {
+        let change = Date(timeIntervalSince1970: 100), caughtUp = change.addingTimeInterval(t3ListDelay)
+        func next(_ asked: TimeInterval, _ caughtUpAt: Date?) -> TimeInterval {
+            nextT3Check(after: change.addingTimeInterval(asked), caughtUpAt: caughtUpAt, interval: 30)
+                .timeIntervalSince(change)
+        }
+        #expect(next(0, caughtUp) == 2)
+        #expect(next(1.5, caughtUp) == 2)
+        #expect(next(2, caughtUp) == 32)
+        #expect(next(50, caughtUp) == 80)
+        #expect(next(1, nil) == 31)
+    }
+
+    @Test("Without news from T3, a live row isn't left starting, but stays failed")
+    func liveOutOfDate() {
+        func status(_ t3: String) -> String? {
+            rowsWithT3Threads(sessions: ["s": session("done", thread: "a")], list: list(thread("a", status: t3)),
+                              outOfDate: ["P"], askedAt: ["P": 3])["s"]?.status
+        }
+        #expect(status("queued") == "done")
+        #expect(status("failed") == "failed")
+    }
+
+    @Test("Clear Done takes finished sessions, not kept, starting or busy ones")
+    func clearable() {
+        let list = list(thread("a", status: "failed"), thread("b", status: "queued"),
+                        thread("c", status: "failed"), thread("kept"))
+        let sessions = ["failed": session("done", thread: "a"), "starting": session("done", thread: "b"),
+                        "busy": session("running", thread: "c"), "terminal": session("done"),
+                        "waiting": session("waiting")]
+        let rows = rowsWithT3Threads(sessions: sessions, list: list, askedAt: ["P": 3])
+        #expect(rows["busy"]?.status == "failed")
+        #expect(rows["t3:kept"] != nil)
+        #expect(Set(clearableRows(rows, sessions: sessions)) == ["failed", "terminal"])
+    }
+
     @Test("A live thread that needs the user isn't shown as finished")
     func liveNeedsUser() {
         #expect(liveRow("running", thread("a", status: "completed", waiting: true))?.status == "running")

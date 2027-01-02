@@ -20,6 +20,8 @@ final class T3ThreadStore {
     @ObservationIgnored private var lastSeen: [String: String] = [:]
     /// When to ask about each project next.
     @ObservationIgnored private var nextCheck: [String: Date] = [:]
+    /// When T3's list has caught up with each project's last session change.
+    @ObservationIgnored private var caughtUpAt: [String: Date] = [:]
     /// When to ask again about a folder that was looked up.
     @ObservationIgnored private var nextLookup: [String: Date] = [:]
     @ObservationIgnored private var mainFolders: [String: String] = [:]
@@ -65,6 +67,7 @@ final class T3ThreadStore {
         if seen != lastSeen {
             let soon = Date().addingTimeInterval(t3ListDelay)
             for thread in list.threads where seen[thread.threadId] != lastSeen[thread.threadId] {
+                caughtUpAt[thread.projectId] = soon
                 nextCheck[thread.projectId] = min(nextCheck[thread.projectId] ?? soon, soon)
             }
             lastSeen = seen
@@ -88,7 +91,8 @@ final class T3ThreadStore {
         // Set before asking, so a change during the wait can bring them forward
         let active = list.activeProjects(in: sessions)
         for id in projects {
-            nextCheck[id] = now.addingTimeInterval(active.contains(id) ? Self.interval : Self.slowInterval)
+            nextCheck[id] = nextT3Check(after: now, caughtUpAt: caughtUpAt[id],
+                                        interval: active.contains(id) ? Self.interval : Self.slowInterval)
         }
         for folder in folders { nextLookup[folder] = now.addingTimeInterval(Self.slowInterval) }
         let t3 = Self.t3Paths.first { FileManager.default.isExecutableFile(atPath: $0) }

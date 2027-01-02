@@ -98,8 +98,7 @@ struct PopoverContentView: View {
         let rows = store.rows
         let grouped = groupSessions(rows)
         let counts = countStatuses(rows)
-        // Kept T3 threads stay until they are settled in T3
-        let clearable = rows.filter { isFinished($0.value.status) && sessions[$0.key]?.status == "done" }.map(\.key)
+        let clearable = clearableRows(rows, sessions: sessions)
 
         return VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -394,6 +393,7 @@ struct SessionRowView: View {
 
     @State private var isHovered = false
     @State private var editBuffer: String = ""
+    @State private var suggestedName = ""
     @FocusState private var editFieldFocused: Bool
 
     var body: some View {
@@ -432,6 +432,7 @@ struct SessionRowView: View {
                             .focused($editFieldFocused)
                             .onAppear {
                                 editBuffer = session.displayName ?? AgentPulseLib.displaySummary(for: session)
+                                suggestedName = editBuffer
                                 editFieldFocused = true
                             }
                             .onChange(of: editBuffer) { _, newValue in
@@ -441,13 +442,9 @@ struct SessionRowView: View {
                                     editBuffer = String(newValue.prefix(40))
                                 }
                             }
-                            .onSubmit {
-                                onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
-                            }
+                            .onSubmit { commitEdit() }
                             .onChange(of: editFieldFocused) { _, focused in
-                                if !focused && isEditing {
-                                    onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
-                                }
+                                if !focused && isEditing { commitEdit() }
                             }
                             .onExitCommand {
                                 onCancelEdit()
@@ -534,6 +531,17 @@ struct SessionRowView: View {
             } else {
                 sessionMenu
             }
+        }
+    }
+
+    /// Saves the name, unless it is still the suggested one: saving that would
+    /// keep showing an old title or prompt as the user's own name.
+    private func commitEdit() {
+        // The field stops at 40 characters, so a longer suggestion is cut
+        if editBuffer == suggestedName || editBuffer == String(suggestedName.prefix(40)) {
+            onCancelEdit()
+        } else {
+            onCommitEdit(editBuffer.trimmingCharacters(in: .whitespaces))
         }
     }
 
