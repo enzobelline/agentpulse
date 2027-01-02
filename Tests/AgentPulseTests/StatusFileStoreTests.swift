@@ -431,6 +431,22 @@ struct StatusFileStoreTests {
         #expect(try fixture.text() == Self.json())
     }
 
+    @Test("Replacing a file makes it private, and a failed write leaves the old one")
+    func replacing() throws {
+        let fixture = try Fixture("old", name: "agentpulse-workspaces.json")
+        #expect(try fixture.readableByOthers() == ["agentpulse-workspaces.json"])
+        // Something that can't be replaced is in the temporary file's place
+        let blocker = fixture.url.appendingPathExtension("tmp")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+        #expect(!replacePrivately(fixture.url.path, with: Data("new".utf8)))
+        #expect(try fixture.text() == "old")
+        try FileManager.default.removeItem(at: blocker)
+        #expect(replacePrivately(fixture.url.path, with: Data("new".utf8)))
+        #expect(try fixture.text() == "new")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path) == [fixture.name])
+        #expect(try fixture.readableByOthers().isEmpty)
+    }
+
     @Test("A partial copy is removed when the disk is full")
     func partialCopy() throws {
         let fixture = try Fixture("{\"sess")

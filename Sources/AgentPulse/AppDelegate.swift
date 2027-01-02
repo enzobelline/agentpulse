@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Earlier versions let other accounts read these
         makePrivate(filesNamedAfter: Constants.statusFile)
         makePrivate(filesNamedAfter: "\(Constants.claudeDir)/session-history.json")
+        makePrivate(filesNamedAfter: Constants.workspacesFile)
         sessionStore.loadStatus()
         statusBar.checkFirstRun()
         statusBar.refresh()
