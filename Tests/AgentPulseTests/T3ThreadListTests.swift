@@ -35,6 +35,8 @@ struct T3ThreadListTests {
 
     @Test("Anything unexpected is a failure, not an empty list", arguments: [
         "", "{}", "No threads", #"[{"title":"T","status":"running"}]"#, #"[null]"#, #"[{"threadId":"a"},7]"#,
+        // No entry says whether it is settled
+        #"[{"threadId":"a","projectId":"P"},{"threadId":"b","projectId":"P","settled":"no"}]"#,
     ])
     func parseUnexpected(output: String) {
         #expect(parseT3Answer(exitStatus: 0, output: Data(output.utf8), errors: "") == .failed)
@@ -42,7 +44,7 @@ struct T3ThreadListTests {
 
     @Test("Missing, changed or broken fields cost only themselves")
     func parseIncomplete() {
-        let json = #"[{"threadId":"a","projectId":"P"},{"threadId":"b","projectId":"P","title":null,"status":5,"settled":"no","waitingForInput":true},{"title":"no id"},{"threadId":"c","projectId":"P","title":"Cut \ud83d","status":"failed"}]"#
+        let json = #"[{"threadId":"a","projectId":"P"},{"threadId":"b","projectId":"P","title":null,"status":5,"settled":"no","waitingForInput":true},{"title":"no id"},{"threadId":"c","projectId":"P","title":"Cut \ud83d","status":"failed","settled":false}]"#
         #expect(parseT3Answer(exitStatus: 0, output: Data(json.utf8), errors: "") == .threads([
             T3Thread(threadId: "a", projectId: "P", title: "", status: ""),
             T3Thread(threadId: "b", projectId: "P", title: "", status: "", waitingForInput: true),
@@ -282,6 +284,14 @@ struct T3ThreadListTests {
         #expect(sessionSortKey(key: "s", session: session("starting"), pinnedSessions: []) == (4, 1))
         #expect(statusWord("starting") == "starting")
         #expect(statusWord("done") == nil)
+    }
+
+    @Test("The footer counts every status that has rows, in order")
+    func footer() {
+        var rows = ["u": session(outOfDateStatus), "d1": session("done"), "d2": session("done")]
+        #expect(statusCounts(rows).map { "\($0.count) \($0.status)" } == ["2 done"])
+        for status in ["stopped", "failed", "waiting", "running", "starting"] { rows[status] = session(status) }
+        #expect(statusCounts(rows).map(\.status) == ["starting", "running", "waiting", "failed", "stopped", "done"])
     }
 
     @Test("The menu bar shows a kept thread only when it needs the user")
