@@ -56,6 +56,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   AgentPulse and copy that file over `session-status.json`.
 - If the status file couldn't be read when AgentPulse started and was then
   deleted, settings you changed weren't saved.
+- Session costs and turn counts in History were too high, often more than
+  double. Claude Code can write one reply over several transcript lines, and
+  each line was counted. Each reply now counts once. Sessions already in
+  History keep their old numbers unless they are resumed and closed again.
 - An unexpected token count in Claude's transcript, such as an empty one, no
   longer stops the session from updating or loses its cost in History.
 - T3 threads stay in the list until you settle them in T3. They used to

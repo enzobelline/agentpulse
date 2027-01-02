@@ -662,7 +662,7 @@ def _context_tokens(usage):
 
 
 def _real_turn(line):
-    """(model, usage) from a transcript line, or None if it isn't a real turn.
+    """(model, usage, message ID) from a transcript line, or None if it isn't a real turn.
 
     Claude Code owns the format, so any shape must be expected: an error here
     would lose the whole hook event.
@@ -677,7 +677,7 @@ def _real_turn(line):
     model, usage = message.get("model"), message.get("usage")
     if not isinstance(model, str) or _is_synthetic(model) or not isinstance(usage, dict) or not usage:
         return None
-    return model, usage
+    return model, usage, message.get("id")
 
 
 def _cost_of_turn(usage, model_id):
@@ -695,37 +695,38 @@ def compute_final_metrics(session_id):
 
     Called once at session close — the full-file read is fine here because it's
     a one-shot event, unlike compute_context_pct which fires on every hook.
+    Claude Code writes one message over several lines and repeats its usage on
+    each, so a message ID counts once. A line without one counts on its own.
     Returns None if the transcript has no usable assistant messages.
     """
     matches = glob.glob(os.path.join(PROJECTS_DIR, "*", f"{session_id}.jsonl"))
     if not matches:
         return None
     path = matches[0]
-    total_cost = 0.0
+    costs = {}  # message ID, or line number without one -> cost
     latest_tokens = None
     latest_model = None
-    turns = 0
     try:
         with open(path, "rb") as f:
-            for line in f:
+            for number, line in enumerate(f):
                 turn = _real_turn(line)
                 if turn is None:
                     continue
-                latest_model, usage = turn
-                total_cost += _cost_of_turn(usage, latest_model)
+                latest_model, usage, message_id = turn
+                key = message_id if isinstance(message_id, str) and message_id else number
+                costs[key] = _cost_of_turn(usage, latest_model)
                 latest_tokens = _context_tokens(usage)
-                turns += 1
     except OSError:
         return None
-    if turns == 0:
+    if not costs:
         return None
     window = _context_window_for(latest_model)
     pct = round(100.0 * latest_tokens / window, 1) if window else None
     return {
-        "final_cost": round(total_cost, 4),
+        "final_cost": round(sum(costs.values()), 4),
         "final_context_pct": pct,
         "model": latest_model,
-        "turn_count": turns,
+        "turn_count": len(costs),
     }
 
 
@@ -803,7 +804,7 @@ def compute_context_pct(session_id, session_data):
     for raw in lines:
         turn = _real_turn(raw)
         if turn is not None:
-            latest_model, usage = turn
+            latest_model, usage, _ = turn
             latest_tokens = _context_tokens(usage)
 
     if latest_tokens is None:
