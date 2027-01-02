@@ -362,13 +362,14 @@ final class SessionStore {
         guard wantsNotification || wantsSound else { return }
 
         let projectName = session.name
+        let body = alertBody(for: session, t3Title: session.t3Thread.flatMap(t3Threads.list.title(ofThread:)))
         switch session.status {
         case "waiting" where oldStatus != "waiting":
             let sound = settings.waitingSound
             if wantsNotification {
                 NotificationManager.shared.postNotification(
                     title: "Claude Waiting: \(projectName)",
-                    body: session.summary ?? "Needs your permission",
+                    body: body ?? "Needs your permission",
                     key: key,
                     session: session,
                     soundEnabled: wantsSound,
@@ -382,7 +383,7 @@ final class SessionStore {
             if wantsNotification {
                 NotificationManager.shared.postNotification(
                     title: "Claude Done: \(projectName)",
-                    body: session.summary ?? "Finished",
+                    body: body ?? "Finished",
                     key: key,
                     session: session,
                     soundEnabled: wantsSound,

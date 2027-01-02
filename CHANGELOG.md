@@ -25,6 +25,13 @@ adheres to [Semantic Versioning](https://semver.org/).
   disappear when T3 stopped an idle thread. A project's threads appear once
   AgentPulse has seen one of them run. Threads in T3's own worktrees are now
   grouped under their project.
+- T3 threads show their T3 title while Claude runs and in notifications, not
+  just after it stops. A name you set in AgentPulse still comes first.
+- T3 threads that failed, or that you stopped, say so instead of "done" or
+  "running", and ones about to run say "starting". While Claude is open this
+  can take about half a minute.
+- One T3 thread that AgentPulse can't read no longer stops the whole list from
+  updating.
 - Clicking a T3 thread, or its notification, opens that thread in T3. It used
   to open an unrelated Terminal window. T3 threads show "Open in T3" instead of
   the Terminal and snap actions, and in History and Workspaces instead of the

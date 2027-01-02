@@ -12,6 +12,10 @@ final class T3ThreadStore {
     /// Why some rows may be out of date, by project.
     private(set) var problems: [String: String] = [:]
 
+    /// When T3 was asked for the threads in `list`, by project. Not saved: after
+    /// a restart, live rows go by the hook until T3 has answered.
+    private var askedAt: [String: TimeInterval] = [:]
+
     @ObservationIgnored private var isChecking = false
     @ObservationIgnored private var lastSeen: [String: String] = [:]
     /// When to ask about each project next.
@@ -37,7 +41,7 @@ final class T3ThreadStore {
     }
 
     func rows(with sessions: [String: Session]) -> [String: Session] {
-        rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys))
+        rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys), askedAt: askedAt)
     }
 
     /// Shown on a kept row that may be out of date.
@@ -59,8 +63,7 @@ final class T3ThreadStore {
             session.t3Thread.map { ($0, session.status) }
         }, uniquingKeysWith: { first, _ in first })
         if seen != lastSeen {
-            // T3 updates its own list a moment after Claude's hook runs.
-            let soon = Date().addingTimeInterval(2)
+            let soon = Date().addingTimeInterval(t3ListDelay)
             for thread in list.threads where seen[thread.threadId] != lastSeen[thread.threadId] {
                 nextCheck[thread.projectId] = min(nextCheck[thread.projectId] ?? soon, soon)
             }
@@ -92,11 +95,14 @@ final class T3ThreadStore {
         Task {
             var new = list
             var problems = self.problems
+            var askedAt = self.askedAt
             var isRunning = true
             for id in projects where isRunning {
+                let asked = Date().timeIntervalSince1970
                 let answer = await Self.ask(t3, project: id)
                 if new.update(project: id, with: answer) {
                     problems[id] = nil
+                    askedAt[id] = asked
                 } else if answer == .notRunning {
                     isRunning = false
                     for id in new.projects.keys { problems[id] = "T3 not running" }
@@ -105,10 +111,14 @@ final class T3ThreadStore {
                 }
             }
             for folder in folders where isRunning {
+                let asked = Date().timeIntervalSince1970
                 switch await Self.ask(t3, project: folder) {
                 case .threads(let threads):
                     new.addProject(folder: mainFolder(of: folder), threads: threads)
-                    for id in Set(threads.map(\.projectId)) { problems[id] = nil }
+                    for id in Set(threads.map(\.projectId)) {
+                        problems[id] = nil
+                        askedAt[id] = asked
+                    }
                 case .notRunning:
                     isRunning = false
                     nextLookup[folder] = nil
@@ -127,6 +137,7 @@ final class T3ThreadStore {
                 list = new
                 save()
             }
+            self.askedAt = askedAt
             isChecking = false
         }
     }

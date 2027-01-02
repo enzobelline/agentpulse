@@ -99,7 +99,7 @@ struct PopoverContentView: View {
         let grouped = groupSessions(rows)
         let counts = countStatuses(rows)
         // Kept T3 threads stay until they are settled in T3
-        let clearable = rows.filter { $0.value.status == "done" && !isKeptThread($0.key) }.map(\.key)
+        let clearable = rows.filter { isFinished($0.value.status) && sessions[$0.key]?.status == "done" }.map(\.key)
 
         return VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -244,6 +244,11 @@ struct PopoverContentView: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
+                if counts.failed > 0 {
+                    Text("· \(counts.failed) failed")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
                 if counts.done > 0 {
                     Text("· \(counts.done) done")
                         .font(.caption2)
@@ -354,17 +359,18 @@ struct PopoverContentView: View {
         }
     }
 
-    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, done: Int) {
-        var r = 0, w = 0, d = 0
+    private func countStatuses(_ sessions: [String: Session]) -> (running: Int, waiting: Int, failed: Int, done: Int) {
+        var r = 0, w = 0, f = 0, d = 0
         for s in sessions.values {
             switch s.status {
             case "running": r += 1
             case "waiting": w += 1
+            case "failed": f += 1
             case "done": d += 1
             default: break
             }
         }
-        return (r, w, d)
+        return (r, w, f, d)
     }
 }
 
@@ -466,6 +472,12 @@ struct SessionRowView: View {
                             .foregroundStyle(.tertiary)
                     }
 
+                    if let word = statusWord(session.status) {
+                        Text("— \(word)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(session.status == "failed" ? Color.red : Color.secondary)
+                    }
+
                     if let activity = AgentPulseLib.displayActivity(for: session),
                        session.status == "running" {
                         Text("— \(activity)")
@@ -504,7 +516,7 @@ struct SessionRowView: View {
                 NSCursor.arrow.set()
             }
         }
-        .opacity(session.status == "done" || session.status == outOfDateStatus ? 0.6 : 1.0)
+        .opacity(isFinished(session.status) || session.status == outOfDateStatus ? 0.6 : 1.0)
         .onTapGesture {
             dismiss?()
             actions.openSession(key: key)
@@ -587,6 +599,9 @@ struct SessionRowView: View {
         case "running": return Constants.spinnerFrames[spinnerIdx % Constants.spinnerFrames.count]
         case "waiting": return Constants.iconWaiting
         case "done":    return Constants.iconDone
+        case "failed":  return Constants.iconFailed
+        case "stopped": return Constants.iconStopped
+        case "starting": return Constants.iconStarting
         default:        return Constants.iconSleeping
         }
     }
@@ -598,7 +613,8 @@ struct SessionRowView: View {
 
     private var statusColor: Color {
         switch session.status {
-        case "running": return .green
+        case "running", "starting": return .green
+        case "failed":  return .red
         case "waiting": return .orange
         case "done":    return .gray
         default:        return .gray.opacity(0.5)

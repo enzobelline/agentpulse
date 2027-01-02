@@ -152,11 +152,20 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 
 - Kept rows never enter `session-status.json`, so they can't add history entries or alerts. They are cached in `agentpulse-t3-threads.json`.
 - "Needs you" is `waitingForInput`. During an approval prompt `status` stays "running", and it is "waiting" while T3 only watches a pull request.
+- Kept rows show "failed", "stopped" (T3's cancelled and interrupted) and "starting" (preparing, queued and starting). A status AgentPulse doesn't know shows as none.
+- Only `threadId` and `projectId` are required in T3's answer and the saved file. Other fields have defaults, and an entry that can't be read is skipped. If no entry can be read, the answer counts as failed, so rows don't vanish.
 - A row goes when T3 reports its thread as settled or stops listing it. If T3 is closed or its answer can't be read, rows stay without a status.
 - T3 can't list projects, so AgentPulse asks about folders where it has seen a T3 session, then remembers the project ID. The command runs from `/`, and every answer's project ID is checked: T3 treats an unknown ID as a path, which can match the project in the current folder.
 - Each call costs about 0.5 s of CPU. It runs for every project in the list when the popover opens and every 30 seconds, and for one project 2 seconds after one of its sessions changes. Projects with nothing to show are asked about every 5 minutes. If T3 is closed, one call finds out for all of them.
 - T3 leaves threads that work as another thread's subagent, and side chats, out of its list. They have a row only while their Claude runs.
-- If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
+
+**Live rows.** `rowsWithT3Threads` also gives each T3 session its thread's title, and corrects its status (`liveStatus`), because no hook AgentPulse uses reports that a turn failed or was interrupted. These changes exist only in `rows`: the status file and alerts keep the hook's status. Alerts use the title too (`alertBody`).
+
+- T3 only overrides "running" and "done", and only with failed, stopped, done or starting. A hook's "waiting" always stays. T3's own "running" and "waiting" are ignored, because the hook knows sooner.
+- "Starting" never replaces "running": a message queued while Claude works gives T3's thread the status of the queued run.
+- An answer counts only if T3 was asked at least 2 seconds after the session's last hook event. T3 updates its list a moment after the hook runs, so an earlier answer may describe the previous turn.
+
+If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
 
 ## AppleScript Usage
 

@@ -2,6 +2,8 @@ import Foundation
 
 /// Row priority for the popover list.
 ///
+/// "Done" below includes turns that failed or were stopped.
+///
 /// Tiers, high → low:
 ///   0. Champion — single user-focused session beats everything.
 ///   1. Pinned (unless it's the champion, already in tier 0).
@@ -19,10 +21,10 @@ public func sessionSortKey(
     pinnedSessions: [String],
     championSession: String? = nil
 ) -> (Int, TimeInterval) {
-    if isKeptThread(key), s.status == "done" || s.status == outOfDateStatus { return (4, -s.updatedAt) }
+    if isKeptThread(key), isFinished(s.status) || s.status == outOfDateStatus { return (4, -s.updatedAt) }
     let isChampion = championSession == key
     let isPinned = pinnedSessions.contains(key)
-    let needsAttention = s.status == "waiting" || s.status == "done"
+    let needsAttention = s.status == "waiting" || isFinished(s.status)
     let tier: Int
     if isChampion {
         tier = 0

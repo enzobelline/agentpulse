@@ -34,10 +34,20 @@ struct T3ThreadListTests {
     }
 
     @Test("Anything unexpected is a failure, not an empty list", arguments: [
-        "", "{}", "No threads", #"[{"threadId":"a","projectId":"P","title":"T","status":"running"}]"#,
+        "", "{}", "No threads", #"[{"title":"T","status":"running"}]"#, #"[null]"#, #"[{"threadId":"a"},7]"#,
     ])
     func parseUnexpected(output: String) {
         #expect(parseT3Answer(exitStatus: 0, output: Data(output.utf8), errors: "") == .failed)
+    }
+
+    @Test("Missing, changed or broken fields cost only themselves")
+    func parseIncomplete() {
+        let json = #"[{"threadId":"a","projectId":"P"},{"threadId":"b","projectId":"P","title":null,"status":5,"settled":"no","waitingForInput":true},{"title":"no id"},{"threadId":"c","projectId":"P","title":"Cut \ud83d","status":"failed"}]"#
+        #expect(parseT3Answer(exitStatus: 0, output: Data(json.utf8), errors: "") == .threads([
+            T3Thread(threadId: "a", projectId: "P", title: "", status: ""),
+            T3Thread(threadId: "b", projectId: "P", title: "", status: "", waitingForInput: true),
+            T3Thread(threadId: "c", projectId: "P", title: "Cut \u{FFFD}", status: "failed"),
+        ]))
     }
 
     @Test("Tells T3's errors apart")
@@ -95,6 +105,19 @@ struct T3ThreadListTests {
         #expect(try JSONDecoder().decode(T3ThreadList.self, from: JSONEncoder().encode(list)) == list)
     }
 
+    @Test("A saved list from another version keeps what can be read")
+    func savedByOtherVersion() throws {
+        func load(_ json: String) throws -> T3ThreadList {
+            try JSONDecoder().decode(T3ThreadList.self, from: Data(json.utf8))
+        }
+        let old = try load(#"{"projects":{"P":"/repo"},"threads":[{"threadId":"a","projectId":"P","title":"Title a","status":"completed","waitingForInput":false,"settled":false,"updatedAt":"2026-12-29T06:07:16.414Z"}]}"#)
+        #expect(old == list(thread("a")))
+        let odd = try load(#"{"projects":{"P":"/repo","Q":3},"threads":[{"threadId":"a","projectId":"P"},{}],"new":1}"#)
+        #expect(odd.projects == ["P": "/repo"])
+        #expect(odd.threads.map(\.threadId) == ["a"])
+        #expect(try load("{}") == T3ThreadList())
+    }
+
     // MARK: - Rows
 
     @Test("A thread has one row before, during and after Claude runs")
@@ -127,9 +150,101 @@ struct T3ThreadListTests {
         }
         #expect(status(thread("a", status: "running", waiting: true)) == "waiting")
         #expect(status(thread("a", status: "waiting")) == "done")
-        #expect(status(thread("a", status: "running")) == "running")
+        #expect(status(thread("a", status: "failed", waiting: true)) == "waiting")
         #expect(status(thread("a", waiting: true), outOfDate: ["P"]) == outOfDateStatus)
         #expect(status(thread("a", waiting: true), outOfDate: ["Q"]) == "waiting")
+    }
+
+    @Test("A kept row says how its thread ended or that it is starting", arguments: [
+        ("running", "running"), ("completed", "done"), ("idle", "done"), ("rolled_back", "done"),
+        ("failed", "failed"), ("cancelled", "stopped"), ("interrupted", "stopped"),
+        ("preparing", "starting"), ("queued", "starting"), ("starting", "starting"),
+        ("something new", outOfDateStatus), ("", outOfDateStatus),
+    ])
+    func keptStatus(t3: String, row: String) {
+        #expect(rowsWithT3Threads(sessions: [:], list: list(thread("a", status: t3)))["t3:a"]?.status == row)
+    }
+
+    // MARK: - Live rows
+
+    /// The row of a session last heard from at 1, when T3 was asked at `askedAt`.
+    private func liveRow(_ hook: String, _ thread: T3Thread, askedAt: TimeInterval? = 3) -> Session? {
+        rowsWithT3Threads(sessions: ["s": session(hook, thread: "a")], list: list(thread),
+                          askedAt: askedAt.map { ["P": $0] } ?? [:])["s"]
+    }
+
+    @Test("T3 corrects a live row only where it knows better than the hook", arguments: [
+        ("failed", "failed", "failed"), ("cancelled", "stopped", "stopped"),
+        ("interrupted", "stopped", "stopped"), ("completed", "done", "done"),
+        // A queued message doesn't hide that Claude is still working
+        ("preparing", "running", "starting"), ("queued", "running", "starting"),
+        ("starting", "running", "starting"),
+        ("running", "running", "done"), ("waiting", "running", "done"), ("idle", "running", "done"),
+        ("something new", "running", "done"),
+    ])
+    func liveStatus(t3: String, whileRunning: String, whileDone: String) {
+        #expect(liveRow("running", thread("a", status: t3))?.status == whileRunning)
+        #expect(liveRow("done", thread("a", status: t3))?.status == whileDone)
+        #expect(liveRow("waiting", thread("a", status: t3))?.status == "waiting")
+    }
+
+    @Test("An answer T3 was asked for too early doesn't change a live row")
+    func earlyAnswer() {
+        for askedAt in [nil, 0, 1, 2.9] as [TimeInterval?] {
+            #expect(liveRow("running", thread("a", status: "failed"), askedAt: askedAt)?.status == "running")
+        }
+        #expect(liveRow("running", thread("a", status: "failed"), askedAt: 3)?.status == "failed")
+    }
+
+    @Test("A live thread that needs the user isn't shown as finished")
+    func liveNeedsUser() {
+        #expect(liveRow("running", thread("a", status: "completed", waiting: true))?.status == "running")
+    }
+
+    @Test("Live rows show T3's title, or their own summary without one")
+    func liveTitle() {
+        var live = session("running", thread: "a"), untitled = thread("a")
+        live.summary = "My prompt"
+        live.displayName = "My name"
+        untitled.title = ""
+        func row(_ list: T3ThreadList) -> Session? { rowsWithT3Threads(sessions: ["s": live], list: list)["s"] }
+        #expect(row(list(thread("a")))?.summary == "Title a")
+        #expect(row(list(thread("a")))?.displayName == "My name")
+        #expect(row(list(untitled))?.summary == "My prompt")
+        #expect(row(list(thread("b")))?.summary == "My prompt")
+    }
+
+    @Test("Settling removes a live row that T3 knows has ended")
+    func settledAfterStop() {
+        let stopped = thread("a", status: "interrupted", settled: true)
+        #expect(liveRow("running", stopped) == nil)
+        #expect(liveRow("running", stopped, askedAt: 1) != nil)
+    }
+
+    @Test("Alerts use the user's name, then T3's title, then the prompt")
+    func alerts() {
+        var live = session("done", thread: "a")
+        live.summary = "My prompt"
+        #expect(list(thread("a")).title(ofThread: "a") == "Title a")
+        #expect(list(thread("a")).title(ofThread: "b") == nil)
+        #expect(alertBody(for: live, t3Title: "Title a") == "Title a")
+        #expect(alertBody(for: live, t3Title: nil) == "My prompt")
+        live.displayName = "My name"
+        #expect(alertBody(for: live, t3Title: "Title a") == "My name")
+        live.t3Thread = nil
+        #expect(alertBody(for: live, t3Title: nil) == "My prompt")
+    }
+
+    @Test("Failed and stopped rows sort like done ones, and only unclear statuses get a word")
+    func endedRows() {
+        for status in ["failed", "stopped"] {
+            #expect(sessionSortKey(key: "s", session: session(status), pinnedSessions: []) == (2, 1))
+            #expect(sessionSortKey(key: "t3:a", session: session(status), pinnedSessions: []) == (4, -1))
+            #expect(statusWord(status) == status)
+        }
+        #expect(sessionSortKey(key: "s", session: session("starting"), pinnedSessions: []) == (3, 1))
+        #expect(statusWord("starting") == "starting")
+        #expect(statusWord("done") == nil)
     }
 
     @Test("The menu bar shows a kept thread only when it needs the user")

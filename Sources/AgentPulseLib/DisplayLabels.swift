@@ -79,3 +79,15 @@ public func displaySummary(for session: Session, maxLength: Int = 40) -> String 
     }
     return truncated + "…"
 }
+
+/// The word a row shows for statuses its icon alone doesn't make clear.
+public func statusWord(_ status: String) -> String? {
+    ["failed", "stopped", "starting"].contains(status) ? status : nil
+}
+
+/// The text of a session's alert, or nil if there is none. A T3 thread goes by
+/// the name the user gave it, else by its title in T3, as it does in the list.
+public func alertBody(for session: Session, t3Title: String?) -> String? {
+    guard session.t3Thread != nil else { return session.summary }
+    return [session.displayName, t3Title].compactMap { $0 }.first { !$0.isEmpty } ?? session.summary
+}
