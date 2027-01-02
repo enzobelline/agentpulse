@@ -60,7 +60,7 @@ struct T3ActivityTests {
             Self.thread(#"{"lastVisitedAt":"1970-01-01T00:00:20.500Z","opens":{"openedAt":30250}}"#),
             Self.run("r1", "completed", second: 10), Self.run("r2", "failed", second: 20, ordinal: 2))
         #expect(read(database) == T3Activity(finished: FinishedRun(id: "r2", status: "failed", at: 20.5),
-                                             lastVisitedAt: 20.5, openedAt: 30.25))
+                                             lastVisitedAt: 20.5, openedAt: 30.25, startedAt: 1))
         #expect(readT3Activity(path: database.path, threads: ["other"]) == [:])
     }
 
@@ -78,7 +78,7 @@ struct T3ActivityTests {
     @Test("Knows when another run is under way", arguments: ["preparing", "starting", "running", "waiting"])
     func active(status: String) throws {
         let database = try Database(Self.tables, Self.thread(), Self.run("r1", status))
-        #expect(read(database) == T3Activity(isActive: true))
+        #expect(read(database) == T3Activity(isActive: true, startedAt: 1))
     }
 
     @Test("Missing and changed fields are only left out")
@@ -86,7 +86,7 @@ struct T3ActivityTests {
         let database = try Database(Self.tables, Self.thread(#"{"lastVisitedAt":5,"opens":"x"}"#),
                                     Self.thread("not json", id: "b"), Self.run("r1", "completed", second: 10))
         let found = readT3Activity(path: database.path, threads: ["b", "a"])
-        #expect(found == ["a": T3Activity(finished: FinishedRun(id: "r1", status: "completed", at: 10.5))])
+        #expect(found == ["a": T3Activity(finished: FinishedRun(id: "r1", status: "completed", at: 10.5), startedAt: 1)])
     }
 
     @Test("A database that is missing, damaged, changed or locked gives nothing")

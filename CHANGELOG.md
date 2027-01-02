@@ -14,6 +14,17 @@ adheres to [Semantic Versioning](https://semver.org/).
   Right-click and choose "Mark as New" to bring it back. Only threads that
   finish after this update get a label. Finished threads without one sort at
   the bottom, even while their Claude is still open.
+- Pins, the focus and names of T3 threads now stay when T3 stops and restarts
+  Claude. Threads whose Claude has stopped can be pinned, focused, renamed and
+  dismissed too.
+- Dismissing a T3 thread hides it until its next run. It used to come right
+  back. Nothing changes in T3.
+- Threads you snoozed in T3 are hidden until the snooze ends, unless they need
+  you.
+
+### Changed
+- T3 threads no longer offer "Open New Session" and "Create New Worktree", which
+  opened Terminal.
 
 ### Security
 - A folder name containing shell syntax, such as `$(command)`, could run that

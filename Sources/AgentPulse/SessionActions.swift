@@ -233,15 +233,11 @@ final class SessionActions {
         store.togglePin(key)
     }
 
-    func isPinned(key: String) -> Bool {
-        store.settings.pinnedSessions.contains(key)
-    }
-
     // MARK: - Champion (Focus Session)
 
     /// True when `key` is the current champion.
     func isChampion(key: String) -> Bool {
-        store.settings.championSession == key
+        store.focusedKey(in: store.rows) == key
     }
 
     /// Toggle champion status for `key`: if already champion, clear; else
@@ -252,7 +248,10 @@ final class SessionActions {
 
     // MARK: - Dismiss
 
+    /// Terminal sessions return with their next event, T3 threads with their
+    /// next run.
     func dismissSession(key: String) {
+        if let thread = store.sessions[key]?.t3Thread ?? keptThreadId(key), store.t3Threads.dismiss(thread) { return }
         store.removeSessions([key])
     }
 

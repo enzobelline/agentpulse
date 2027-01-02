@@ -176,6 +176,14 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - T3 notes up to 10 seconds late that the user is watching a thread, so a label appears 12 seconds after the finish. Until then the row keeps its place among the running ones (`rowsAwaitingLabel`). After that, a finished T3 row without a label sorts at the bottom, even while its Claude is open.
 - Helper threads (`relationshipToParent` is "subagent") get no label. `createdBy` isn't used: threads Claude starts at the user's request also say "agent".
 
+**Pin, focus, name and dismissal.** `ThreadChoices` keeps these by thread in `agentpulse-t3-choices.json`, because a thread's session comes and goes. `rowsAsChosen` applies them to live and kept rows. Terminal sessions still use `pinned_sessions` and `champion_session`.
+
+- When the status file loads, `sync` moves a T3 session's pin and focus out of it, which also carries over choices from earlier versions. Names go both ways, so a thread's next session has the name too, and with it history and workspaces. An empty name means the user removed it.
+- Only one row has the focus: focusing a Terminal session ends a thread's focus, and the other way round. Settling or dismissing a thread ends its focus. Its pin and name stay.
+- Dismissing only hides the thread in AgentPulse, until a run that started after the dismissal (`startedAt` in T3's database, else a new `latestRunId` that isn't queued). Its session isn't touched. A thread that T3's list lacks can't be followed, so its session is removed instead, as for Terminal.
+- Snoozed threads are hidden until `snoozedUntil`, unless they need the user.
+- If the file is damaged it is copied aside. If it can't be opened, nothing is saved until it can. Deleting the status file doesn't reset these choices: delete this file too.
+
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
 
 ## AppleScript Usage

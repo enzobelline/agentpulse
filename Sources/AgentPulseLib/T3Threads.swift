@@ -22,10 +22,13 @@ public struct T3Thread: Codable, Equatable, Sendable {
     public var latestRunId: String?
     /// "subagent" for a helper thread.
     public var relationshipToParent: String?
+    public var snoozed: Bool
+    public var snoozedUntil: String?
 
     public init(threadId: String, projectId: String, title: String, status: String,
                 waitingForInput: Bool = false, settled: Bool = false, updatedAt: String = "",
-                latestRunId: String? = nil, relationshipToParent: String? = nil) {
+                latestRunId: String? = nil, relationshipToParent: String? = nil,
+                snoozed: Bool = false, snoozedUntil: String? = nil) {
         self.threadId = threadId
         self.projectId = projectId
         self.title = title
@@ -35,6 +38,8 @@ public struct T3Thread: Codable, Equatable, Sendable {
         self.updatedAt = updatedAt
         self.latestRunId = latestRunId
         self.relationshipToParent = relationshipToParent
+        self.snoozed = snoozed
+        self.snoozedUntil = snoozedUntil
     }
 
     /// T3 can add, drop or change fields, so only the IDs are required.
@@ -52,6 +57,13 @@ public struct T3Thread: Codable, Equatable, Sendable {
         updatedAt = read(.updatedAt, or: "")
         latestRunId = read(.latestRunId, or: nil)
         relationshipToParent = read(.relationshipToParent, or: nil)
+        snoozed = read(.snoozed, or: false)
+        snoozedUntil = read(.snoozedUntil, or: nil)
+    }
+
+    /// Goes by the time too, so a thread returns on time if T3 isn't asked.
+    func isSnoozed(now: TimeInterval) -> Bool {
+        snoozed && snoozedUntil.flatMap(t3Time).map { now < $0 } ?? true
     }
 }
 

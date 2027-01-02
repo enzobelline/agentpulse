@@ -22,6 +22,15 @@ final class SessionStore {
     /// been stopped. Anything that acts on a session uses `sessions` instead.
     var rows: [String: Session] { t3Threads.rows(with: sessions) }
 
+    /// Keys of the pinned rows and of the focused one.
+    func pinnedKeys(in rows: [String: Session]) -> [String] {
+        pinnedRowKeys(rows, settings: settings, choices: t3Threads.choices ?? ThreadChoices())
+    }
+
+    func focusedKey(in rows: [String: Session]) -> String? {
+        focusedRowKey(rows, settings: settings, choices: t3Threads.choices ?? ThreadChoices())
+    }
+
     weak var delegate: SessionStoreDelegate?
 
     private var dispatchSource: DispatchSourceFileSystemObject?
@@ -63,6 +72,18 @@ final class SessionStore {
             }
             decoded.sessions[key]?.symbol = sym
             needsPersist = true
+        }
+
+        // Pins, focus and names of T3 threads are kept by thread. Saved there
+        // first, so a failure can't lose them.
+        var synced = decoded
+        var changed = false
+        if t3Threads.changeChoices({ changed = $0.sync(with: &synced) }), changed {
+            decoded = synced
+            file.update { current in
+                var choices = t3Threads.choices ?? ThreadChoices()
+                return choices.sync(with: &current)
+            }
         }
 
         // Settings first: they decide whether to notify
@@ -155,8 +176,8 @@ final class SessionStore {
             sessions,
             ttlMinutes: settings.autoClearAfterMinutes,
             now: Date().timeIntervalSince1970,
-            pinnedSessions: settings.pinnedSessions,
-            championSession: settings.championSession
+            pinnedSessions: pinnedKeys(in: sessions),
+            championSession: focusedKey(in: sessions)
         )
         guard !keys.isEmpty else { return }
         removeSessions(keys)
@@ -261,7 +282,12 @@ final class SessionStore {
         }
     }
 
+    /// The T3 thread of a row, even once the row itself is gone.
+    private func thread(of key: String) -> String? { sessions[key]?.t3Thread ?? keptThreadId(key) }
+
     func renameSession(_ key: String, displayName: String?) {
+        if let thread = thread(of: key) { t3Threads.changeChoices { $0.rename(thread, to: displayName) } }
+        guard !isKeptThread(key) else { return }
         sessions[key]?.displayName = displayName
         file.update { data in
             data.sessions[key]?.displayName = displayName
@@ -271,6 +297,10 @@ final class SessionStore {
     }
 
     func togglePin(_ key: String) {
+        if let thread = thread(of: key) {
+            t3Threads.changeChoices { $0.togglePin(thread) }
+            return
+        }
         file.update { data in
             if let idx = data.settings.pinnedSessions.firstIndex(of: key) {
                 data.settings.pinnedSessions.remove(at: idx)
@@ -285,6 +315,10 @@ final class SessionStore {
     /// Sets the champion session. Only one at a time — a new champion
     /// replaces any previous. Pass `nil` to clear.
     func setChampion(_ key: String?) {
+        let thread = key.flatMap(thread(of:))
+        guard t3Threads.changeChoices({ $0.focus(thread) }) || thread == nil else { return }
+        let key = thread == nil ? key : nil
+        guard key != nil || settings.championSession != nil else { return }
         file.update { data in
             data.settings.championSession = key
             settings.championSession = key
