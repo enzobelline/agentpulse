@@ -250,6 +250,51 @@ struct T3RowsTests {
         }
     }
 
+    // MARK: - Alerts
+
+    @Test("Alerts use T3's title, and stop while a thread is hidden unless a snoozed one needs the user")
+    func alerts() async throws {
+        try await withWorld { world in
+            /// A prompt, then how the turn goes on, as the hook reports it.
+            @MainActor func turn(_ thread: String, _ event: String = "Stop", _ status: String = "done") async throws {
+                let session = "s-\(thread)"
+                try world.hook("UserPromptSubmit", "running", session: session, thread: thread, ["prompt": "Refactor the parser"])
+                try await world.wait("running") { world.store.sessions[session]?.status == "running" }
+                world.forgetAlerts()
+                try world.hook(event, status, session: session, thread: thread, ["tool_name": "Bash", "tool_input": [:]])
+                try await world.wait("the turn goes on") { world.store.sessions[session]?.status == status }
+            }
+            for thread in ["a", "b"] {
+                try world.setThread(thread, finished("Title \(thread)"))
+                try world.startClaude("s-\(thread)", thread: thread)
+            }
+            try await world.wait("T3's titles") { ["a", "b"].allSatisfy { world.row($0)?.summary == "Title \($0)" } }
+            try await turn("a")
+            #expect(world.alerts == ["Claude Done: sample | Title a"])
+
+            world.store.dismiss("s-a", thread: "a")
+            try await turn("a")
+            #expect(world.alerts == [])
+            try await turn("b")
+            #expect(world.alerts == ["Claude Done: sample | Title b"])
+            try world.changeThread("a") {
+                $0.run = 2; $0.status = "running"; $0.startedAt = Date().timeIntervalSince1970; $0.finishedAt = nil
+            }
+            try await world.wait("the next run brings it back") { world.row("a") != nil }
+            try await turn("a")
+            #expect(world.alerts == ["Claude Done: sample | Title a"])
+
+            try world.changeThread("b") { $0.snoozedUntil = Date().timeIntervalSince1970 + 3600 }
+            world.store.t3Threads.checkNow(sessions: world.store.sessions)
+            try await world.wait("snoozed") { world.row("b") == nil }
+            try await turn("b")
+            #expect(world.alerts == [])
+            try await turn("b", "PermissionRequest", "waiting")
+            #expect(world.alerts == ["Claude Waiting: sample | Title b"])
+            #expect(world.row("b")?.status == "waiting")
+        }
+    }
+
     // MARK: - Rules
 
     @Test("With T3 closed, rows stay without a status and nothing is written for them")

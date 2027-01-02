@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   back. Nothing changes in T3.
 - Threads you snoozed in T3 are hidden until the snooze ends, unless they need
   you.
+- Hidden T3 threads send no alerts. A snoozed one still does when it needs you.
 
 ### Changed
 - T3 threads no longer offer "Open New Session" and "Create New Worktree", which

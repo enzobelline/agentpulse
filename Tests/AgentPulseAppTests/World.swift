@@ -37,7 +37,9 @@ final class World {
         var relationship: String?
     }
 
-    var store: SessionStore
+    private(set) var store: SessionStore
+    /// Titles and texts of the alerts the app would have shown.
+    private(set) var alerts: [String] = []
     private(set) var threads: [String: Thread] = [:]
     private var database: OpaquePointer?
     let project: String
@@ -69,7 +71,14 @@ final class World {
             (run_id TEXT, thread_id TEXT, ordinal INTEGER, status TEXT, completed_at TEXT, payload_json TEXT)
             """)
         try writeList()
+        recordAlerts()
     }
+
+    private func recordAlerts() {
+        store.showBanner = { [weak self] alert, _, _, _ in self?.alerts.append("\(alert.title) | \(alert.body)") }
+    }
+
+    func forgetAlerts() { alerts = [] }
 
     /// Lets questions to T3 end before removing the folder.
     func close() async throws {
@@ -206,6 +215,7 @@ final class World {
     func restartApp() {
         store.saveBackup()
         store = SessionStore()
+        recordAlerts()
     }
 
     /// Does what the app's timer does, until `condition` holds.
