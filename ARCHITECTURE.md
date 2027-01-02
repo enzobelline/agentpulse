@@ -166,6 +166,16 @@ The mark is copied to the shadow file, history and saved workspaces, because T3 
 - An answer counts only if T3 was asked at least 2 seconds after the session's last hook event. T3 updates its list a moment after the hook runs, so an earlier answer may describe the previous turn. If a check ran too early, `nextT3Check` repeats it once those 2 seconds are up.
 - If T3 stops answering, live rows keep a failed, stopped or done status until the next hook event, but not "starting".
 
+**"New" and "Failed" labels.** `ThreadLabels` keeps, by thread, which ones finished without the user opening them since. It is saved in `agentpulse-t3-labels.json`, with the time labels were first used: older finishes never get one. `rowLabels` puts labels on live and kept rows, except busy ones.
+
+- T3's list doesn't say when a thread finished or was opened, so `readT3Activity` reads that every 3 seconds from T3's database, `~/.t3/userdata/statev2.sqlite`. It uses the system's SQLite, in the background, and only for the fields it needs. Its contents are never logged.
+- The connection is read-only. Even so, SQLite would create the `-wal` and `-shm` files if they were missing, which they are while T3 is closed, so the database is then left alone.
+- The format is private to T3. If anything is missing, locked or unreadable, `T3Thread.status` and `latestRunId` have to do: a label then needs the finish to be seen as it happens, and opening the thread in T3 isn't noticed. An answer from the list counts only if T3 was asked at least 2 seconds after the database was last read (`projectsToDistrust`), so one failed read can't bring back older news.
+- The run that finished is the latest one with a finish time, not `latestRunId`, which can already be a queued message. Runs that were undone, or cancelled before they started, don't count.
+- A thread counts as opened if `lastVisitedAt` is at or after the finish, or `opens.openedAt` is after it. `lastVisitedAt` holds the thread's last change as of the visit, so opening an unchanged thread doesn't move it. That is why only `openedAt` ends "Mark as New".
+- T3 notes up to 10 seconds late that the user is watching a thread, so a label appears 12 seconds after the finish.
+- Helper threads (`relationshipToParent` is "subagent") get no label. `createdBy` isn't used: threads Claude starts at the user's request also say "agent".
+
 If T3 is uninstalled, its rows stay marked until `agentpulse-t3-threads.json` is deleted and the app restarted.
 
 ## AppleScript Usage

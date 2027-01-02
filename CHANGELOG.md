@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- T3 threads that finished and that you haven't opened since show a blue "New"
+  label, or a red "Failed" one. They sort below threads that need you and above
+  running ones, and the menu bar counts them, such as "2 new". Opening the
+  thread in T3 or AgentPulse, running it again or settling it clears the label.
+  Right-click and choose "Mark as New" to bring it back. Only threads that
+  finish after this update get a label.
+
 ### Security
 - A folder name containing shell syntax, such as `$(command)`, could run that
   command when AgentPulse opened a Terminal there. Folder names are now always

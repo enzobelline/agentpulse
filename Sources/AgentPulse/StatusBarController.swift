@@ -153,16 +153,20 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         spinnerIdx = (spinnerIdx + 1) % Constants.spinnerFrames.count
         if popover.isShown { return }
 
-        let all = menuBarRows(store.rows)
+        let rows = store.rows
+        let labels = store.t3Threads.labels(of: rows)
+        let newCount = newCountText(rows, labels: labels)
+        let all = menuBarRows(rows)
         guard !all.isEmpty else {
-            statusItem.button?.title = Constants.iconSleeping
+            statusItem.button?.title = [Constants.iconSleeping, newCount].compactMap { $0 }.joined(separator: " ")
             return
         }
 
         let sorted = AgentPulseLib.sortedByPriority(
             all.map { $0 },
             pinnedSessions: store.settings.pinnedSessions,
-            championSession: store.settings.championSession
+            championSession: store.settings.championSession,
+            labels: labels
         )
         let pinnedSet = Set(store.settings.pinnedSessions)
         let maxVisible = store.settings.maxVisibleSessions
@@ -195,6 +199,8 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
         if overflow > 0 {
             allParts.append("(\(overflow))")
         }
+
+        if let newCount { allParts.append(newCount) }
 
         statusItem.button?.title = allParts.joined(separator: " ")
     }

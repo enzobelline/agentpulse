@@ -27,6 +27,7 @@ final class SessionActions {
             Self.showError("Couldn't Open T3", "Open the thread from T3 itself.")
             return
         }
+        store.t3Threads.markOpened(thread)
     }
 
     /// Opens the session whose banner was clicked. `notified` is the session
@@ -212,6 +213,18 @@ final class SessionActions {
         }, onUnavailable: {
             onFailure(AccessFailure.refused.message)
         })
+    }
+
+    // MARK: - New
+
+    /// Whether "Mark as New" makes sense for a row without a label.
+    func canMarkAsNew(_ row: Session) -> Bool {
+        isFinished(row.status) && row.t3Thread.map(store.t3Threads.canMark) == true
+    }
+
+    func markAsNew(_ row: Session) {
+        guard let thread = row.t3Thread else { return }
+        store.t3Threads.markAsNew(thread, failed: row.status == "failed")
     }
 
     // MARK: - Pin / Unpin
