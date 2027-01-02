@@ -97,6 +97,16 @@ final class T3ThreadStore {
         rowLabels(rows, labels: labels, now: Date().timeIntervalSince1970)
     }
 
+    /// Threads that finished since the user last looked at the list.
+    func justFinished(in rows: [String: Session]) -> Set<String> {
+        justFinishedThreads(rows, labels: labels, now: Date().timeIntervalSince1970)
+    }
+
+    /// Call when the user has looked at the list.
+    func markSeen(_ rows: [String: Session]) {
+        changeLabels { $0.see(justFinishedThreads(rows, labels: $0, now: $1), now: $1) }
+    }
+
     func rowsAwaitingLabel(_ rows: [String: Session]) -> Set<String> {
         AgentPulseLib.rowsAwaitingLabel(rows, labels: labels, now: Date().timeIntervalSince1970)
     }

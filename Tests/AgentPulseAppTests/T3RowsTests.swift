@@ -68,24 +68,28 @@ struct T3RowsTests {
             try world.startClaude("s", thread: "fine")
             try await world.wait("labels") { world.label("fine") == .new && world.label("broken") == .failed }
             for thread in ["stopped", "watched", "helper", "old", "busy", "asking"] { #expect(world.label(thread) == nil, "\(thread)") }
-            #expect(world.newCount == "2 new")
+            #expect(world.justFinished == 2)
             let order = world.order
             #expect(order.first == "asking")
             #expect(Set(order[1...2]) == ["fine", "broken"])
             #expect(order[3] == "busy")
 
             world.restartApp()
-            try await world.wait("labels after a restart") { world.newCount == "2 new" }
+            try await world.wait("labels after a restart") { world.justFinished == 2 }
 
             try world.changeThread("fine") { $0.openedAt = Date().timeIntervalSince1970 }
             try await world.wait("opened in T3") { world.label("fine") == nil }
-            #expect(world.newCount == "1 new")
+            #expect(world.justFinished == 1)
             world.store.t3Threads.markOpened("broken")
-            #expect(world.newCount == nil)
+            #expect(world.justFinished == 0)
 
             // "Mark as New" lasts until the thread is next opened
             world.store.t3Threads.markAsNew("fine", failed: false)
             try await world.waitForNews()
+            #expect(world.label("fine") == .new)
+            // Looking at the list doesn't clear it, so it isn't in the badge
+            #expect(world.justFinished == 0)
+            world.store.t3Threads.markSeen(world.store.rows)
             #expect(world.label("fine") == .new)
             try world.changeThread("fine") { $0.openedAt = Date().timeIntervalSince1970 + 1 }
             try await world.wait("opened again") { world.label("fine") == nil }
@@ -109,7 +113,34 @@ struct T3RowsTests {
             }
             try world.changeThread("broken") { $0.settled = true }
             world.store.t3Threads.checkNow(sessions: world.store.sessions)
-            try await world.wait("new run and settling") { world.newCount == nil && world.row("broken") == nil }
+            try await world.wait("new run and settling") { world.label("fine") == nil && world.row("broken") == nil }
+        }
+    }
+
+    @Test("Looking at the list clears what had finished by then, and only that")
+    func seen() async throws {
+        try await withWorld { world in
+            try world.setThread("a", finished("A"))
+            try world.setThread("b", finished("B", "failed"))
+            try world.setThread("busy", .init(title: "Busy", status: "running", startedAt: world.start))
+            try world.startClaude("s", thread: "a")
+            try await world.wait("badge") { world.justFinished == 2 }
+            #expect(world.label("a") == .new)
+            world.store.t3Threads.markSeen(world.store.rows)
+            #expect(world.justFinished == 0)
+            #expect(world.label("a") == nil)
+            #expect(world.label("b") == nil)
+            #expect(world.row("b")?.status == "failed")
+            world.restartApp()
+            try await world.waitForNews()
+            #expect(world.justFinished == 0)
+
+            // Finished, but its label is still held back: it wasn't in the list
+            try world.changeThread("busy") { $0.status = "completed"; $0.finishedAt = Date().timeIntervalSince1970 }
+            try await world.waitForNews()
+            world.store.t3Threads.markSeen(world.store.rows)
+            try await world.wait("the new finish") { world.justFinished == 1 }
+            #expect(world.label("busy") == .new)
         }
     }
 

@@ -279,10 +279,28 @@ struct ThreadLabelsTests {
         let rows = ["s": row("done"), "t3:a": row("done"), "terminal": row("done", thread: nil)]
         let shown = rowLabels(rows, labels: labels, now: 1000)
         #expect(Set(shown.keys) == ["s", "t3:a"])
-        #expect(newCountText(rows, labels: shown) == "1 new")
-        #expect(newCountText(rows, labels: [:]) == nil)
-        #expect(newCountText(["x": row("failed", thread: "x"), "y": row("done", thread: "y")],
-                             labels: ["x": .failed, "y": .new]) == "2 new")
+        #expect(justFinishedThreads(rows, labels: labels, now: 1000) == ["a"])
+    }
+
+    @Test("Seeing a label clears it, unless it is held back or the user chose it; the next finish shows again")
+    func see() {
+        var labels = ThreadLabels(since: 100)
+        labels.update([thread()], activity: ["a": finished(at: 200)], now: 205)
+        labels.see(["a"], now: 205)  // not shown yet
+        #expect(labels.label(for: "a", now: 300) == .new)
+        labels.see(["b"], now: 300)
+        #expect(labels.label(for: "a", now: 300) == .new)
+        labels.see(["a"], now: 300)
+        #expect(labels.label(for: "a", now: 300) == nil)
+        labels.update([thread()], activity: ["a": finished(at: 200)], now: 310)
+        #expect(labels.label(for: "a", now: 310) == nil)
+
+        labels.mark("a", as: .new, now: 320)
+        labels.see(["a"], now: 330)
+        #expect(labels.label(for: "a", now: 330) == .new)
+        #expect(justFinishedThreads(["s": row("done")], labels: labels, now: 330).isEmpty)
+        labels.update([thread(run: "r2")], activity: ["a": finished(run: "r2", at: 400)], now: 420)
+        #expect(justFinishedThreads(["s": row("done")], labels: labels, now: 420) == ["a"])
     }
 
     @Test("A finished T3 row without a label sorts with the kept ones; Terminal rows stay where they were")

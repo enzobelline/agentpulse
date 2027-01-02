@@ -50,7 +50,8 @@ Both paths set up the same thing: Claude Code hooks, a LaunchAgent, and the opti
 - `✗` = failed
 - `⊘` = stopped, `◌` = starting (T3 threads only)
 - Symbols (◆ ● ▲ ■ ★ etc.) = unique per-session identity
-- `…(N)` = additional sessions beyond the visible limit
+- `+N` = additional sessions beyond the visible limit
+- Blue badge = T3 threads that finished since you last opened the dropdown
 
 Sessions needing attention (waiting/done/failed) float to the top.
 
@@ -59,7 +60,7 @@ Sessions needing attention (waiting/done/failed) float to the top.
 - **Global Hotkey** — `Ctrl+Option+A` toggles the dropdown from anywhere (no permission needed)
 - **Click to Attach** — click any session to focus its Terminal tab (matches by TTY, works across Spaces), or its thread in T3
 - **T3 Threads** — T3 threads stay in the list next to your Terminal sessions until you settle them in T3
-- **New Label** — T3 threads that finished since you last opened them show "New" or "Failed", and the menu bar counts them
+- **New Label** — T3 threads that finished since you last looked show "New" or "Failed", and a badge in the menu bar counts them. Opening the dropdown clears both
 - **Live Activity** — see what Claude is doing: "Editing Models.swift...", "Running: git status..."
 - **Session Rename** — give sessions custom names; also updates the Terminal tab title
 - **Smart Notifications** — desktop alerts when sessions need input or finish, with click-to-focus (needs `terminal-notifier`)

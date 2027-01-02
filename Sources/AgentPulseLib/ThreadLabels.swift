@@ -74,6 +74,14 @@ public struct ThreadLabels: Codable, Equatable, Sendable {
         states[thread]?.markedAt = now
     }
 
+    /// Clears the labels the user has now seen in the list. One they chose
+    /// themselves stays until they open the thread.
+    public mutating func see(_ threads: Set<String>, now: TimeInterval) {
+        for id in threads where label(for: id, now: now) != nil && states[id]?.markedAt == nil {
+            states[id]?.label = nil
+        }
+    }
+
     // MARK: - What T3 says
 
     /// Takes in T3's list. `activity` is what its database says about those
@@ -203,8 +211,9 @@ public func rowsAwaitingLabel(_ rows: [String: Session], labels: ThreadLabels, n
     }.keys)
 }
 
-/// "2 new" for the menu bar, or nil at zero. Counts threads, not rows.
-public func newCountText(_ rows: [String: Session], labels: [String: ThreadLabel]) -> String? {
-    let count = Set(labels.keys.compactMap { rows[$0]?.t3Thread }).count
-    return count == 0 ? nil : "\(count) new"
+/// Threads that finished since the user last looked at the list, for the menu
+/// bar. Labels they chose themselves don't count: looking doesn't clear those.
+public func justFinishedThreads(_ rows: [String: Session], labels: ThreadLabels, now: TimeInterval) -> Set<String> {
+    Set(rowLabels(rows, labels: labels, now: now).keys.compactMap { rows[$0]?.t3Thread })
+        .filter { labels.states[$0]?.markedAt == nil }
 }
