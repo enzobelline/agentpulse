@@ -351,11 +351,12 @@ final class SessionStore {
     }
 
     /// Terminal sessions return with their next event, T3 threads with their
-    /// next run. That can't be noticed for a thread T3's list doesn't have, so
+    /// next run or when they need the user. That can't be noticed for a thread T3's list doesn't have, so
     /// it is treated like a Terminal session.
     func dismiss(_ key: String, thread: String?) {
         if let thread = thread.flatMap(t3Threads.listed) {
-            _ = saveChoice { $0.dismiss(thread, now: Date().timeIntervalSince1970) }
+            let needsUser = t3Threads.threadsNeedingUser(in: sessions).contains(thread.threadId)
+            _ = saveChoice { $0.dismiss(thread, needsUser: needsUser, now: Date().timeIntervalSince1970) }
             return
         }
         if let thread, t3Threads.choices?.focused == thread, !saveChoice({ $0.focus(nil) }) { return }

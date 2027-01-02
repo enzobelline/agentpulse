@@ -151,7 +151,7 @@ struct ThreadChoicesTests {
         choices.togglePin("a")
         choices.rename("a", to: "My name")
         choices.focus("a")
-        choices.dismiss(thread(), now: 500)
+        choices.dismiss(thread(), needsUser: false, now: 500)
         let list = list(thread(), thread("b"))
         #expect(Set(rows([:], list, choices).keys) == ["t3:b"])
         #expect(Set(rows(["s": session("running"), "terminal": session(thread: nil)], list, choices).keys) == ["terminal", "t3:b"])
@@ -160,10 +160,37 @@ struct ThreadChoicesTests {
         #expect(choices.threads["a"]?.name == "My name")
     }
 
+    @Test("A dismissed thread comes back when it needs the user, but not for a question it already had")
+    func dismissedNeedsUser() {
+        var choices = ThreadChoices()
+        choices.dismiss(thread(status: "running"), needsUser: false, now: 500)
+        choices.update(needingUser: ["b"])
+        #expect(choices.isDismissed("a"))
+        choices.update(needingUser: ["a"])
+        #expect(!choices.isDismissed("a"))
+
+        choices.dismiss(thread(status: "running", waiting: true), needsUser: true, now: 600)
+        choices.update(needingUser: ["a"])
+        #expect(choices.isDismissed("a"))
+        choices.update(needingUser: [])  // answered
+        #expect(choices.isDismissed("a"))
+        choices.update(needingUser: ["a"])  // the next question
+        #expect(!choices.isDismissed("a"))
+    }
+
+    @Test("A thread needs the user if the hook or a current answer from T3 says so")
+    func needingUser() {
+        let list = list(thread("a", status: "running"), thread("b", status: "running", waiting: true), thread("c"))
+        let sessions = ["s1": session("waiting", thread: "a"), "s2": session("running", thread: "b"),
+                        "s3": session("done", thread: "c"), "terminal": session("waiting", thread: nil)]
+        #expect(threadsNeedingUser(sessions: sessions, list: list, outOfDate: []) == ["a", "b"])
+        #expect(threadsNeedingUser(sessions: sessions, list: list, outOfDate: ["P"]) == ["a"])
+    }
+
     @Test("Only a run that started after the dismissal brings it back")
     func returns() {
         var choices = ThreadChoices()
-        choices.dismiss(thread(status: "running"), now: 500)
+        choices.dismiss(thread(status: "running"), needsUser: false, now: 500)
         // The same run goes on and ends, and another message is queued
         for activity in [T3Activity(isActive: true, startedAt: 400), T3Activity(startedAt: 400)] {
             choices.update([thread(run: "r2")], activity: ["a": activity])
@@ -177,7 +204,7 @@ struct ThreadChoicesTests {
     @Test("Without T3's database, a new run in its list does, unless it is only queued or the list is old")
     func returnsByList() {
         var choices = ThreadChoices()
-        choices.dismiss(thread(), now: 500)
+        choices.dismiss(thread(), needsUser: false, now: 500)
         choices.update([thread()], activity: [:])
         choices.update([thread(status: "queued", run: "r2")], activity: [:])
         choices.update([thread(run: nil)], activity: [:])
@@ -190,7 +217,7 @@ struct ThreadChoicesTests {
     @Test("A database that no longer says when runs started leaves it to the list", arguments: [[:], ["a": T3Activity()]])
     func noStartTimes(activity: [String: T3Activity]) {
         var choices = ThreadChoices()
-        choices.dismiss(thread(), now: 500)
+        choices.dismiss(thread(), needsUser: false, now: 500)
         choices.update([thread()], activity: activity)
         #expect(choices.isDismissed("a"))
         choices.update([thread(status: "running", run: "r2")], activity: activity)
@@ -202,7 +229,7 @@ struct ThreadChoicesTests {
         // Dismissed while only queued, and while an earlier run was going on
         for status in ["queued", "running"] {
             var choices = ThreadChoices()
-            choices.dismiss(thread(status: status, run: "r2"), now: 500)
+            choices.dismiss(thread(status: status, run: "r2"), needsUser: false, now: 500)
             choices.update([thread(status: status, run: "r2")], activity: [:])
             choices.update([thread(status: "starting", run: "r2")], activity: [:])
             #expect(choices.isDismissed("a"))
@@ -256,7 +283,7 @@ struct ThreadChoicesTests {
             choices.togglePin("a")
             choices.rename("b", to: nil)
             choices.focus("a")
-            choices.dismiss(thread("c"), now: 500)
+            choices.dismiss(thread("c"), needsUser: false, now: 500)
             #expect(file.save(choices))
             #expect(file.load() == choices)
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["choices.json"])

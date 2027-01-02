@@ -18,8 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Pins, the focus and names of T3 threads now stay when T3 stops and restarts
   Claude. Threads whose Claude has stopped can be pinned, focused, renamed and
   dismissed too.
-- Dismissing a T3 thread hides it until its next run. It used to come right
-  back. Nothing changes in T3.
+- Dismissing a T3 thread hides it until its next run, or until it needs you:
+  then it comes back and alerts you. It used to come right back. Nothing
+  changes in T3.
 - Threads you snoozed in T3 are hidden until the snooze ends, unless they need
   you.
 - Hidden T3 threads send no alerts. A snoozed one still does when it needs you.

@@ -295,15 +295,30 @@ struct T3RowsTests {
             try await turn("a")
             #expect(world.alerts == ["Claude Done: sample | Title a"])
 
-            // Claude asks something before T3 has reported the new run
+            // Claude finishes before T3 has reported the new run
             world.store.dismiss("s-a", thread: "a")
             try await world.waitForNews()
-            try await turn("a", "PermissionRequest", "waiting")
+            try await turn("a")
             #expect(world.alerts == [])
             try world.changeThread("a") { $0.run = 3; $0.startedAt = Date().timeIntervalSince1970 }
             try await world.wait("the alert that was held") { !world.alerts.isEmpty }
             try await world.pass(seconds: 0.5)
+            #expect(world.alerts == ["Claude Done: sample | Title a"])
+
+            // Dismissed while it works, then it asks something
+            try world.hook("UserPromptSubmit", "running", session: "s-a", thread: "a", ["prompt": "Go on"])
+            try await world.wait("running") { world.store.sessions["s-a"]?.status == "running" }
+            world.forgetAlerts()
+            world.store.dismiss("s-a", thread: "a")
+            #expect(world.row("a") == nil)
+            try world.hook("PermissionRequest", "waiting", session: "s-a", thread: "a", ["tool_name": "Bash", "tool_input": [:]])
+            try await world.wait("it comes back") { world.row("a")?.status == "waiting" }
             #expect(world.alerts == ["Claude Waiting: sample | Title a"])
+            // Dismissed again, it stays hidden for the same question
+            world.store.dismiss("s-a", thread: "a")
+            try await world.waitForNews()
+            #expect(world.row("a") == nil)
+            #expect(world.alerts.count == 1)
 
             try world.changeThread("b") { $0.snoozedUntil = Date().timeIntervalSince1970 + 3600 }
             world.store.t3Threads.checkNow(sessions: world.store.sessions)

@@ -85,6 +85,10 @@ final class T3ThreadStore {
     /// A thread as T3 last described it, if its list has it.
     func listed(_ thread: String) -> T3Thread? { list.threads.first { $0.threadId == thread } }
 
+    func threadsNeedingUser(in sessions: [String: Session]) -> Set<String> {
+        AgentPulseLib.threadsNeedingUser(sessions: sessions, list: list, outOfDate: Set(problems.keys))
+    }
+
     func isHidden(_ thread: String, status: String) -> Bool {
         AgentPulseLib.isHidden(thread, status: status, list: list, choices: choices ?? ThreadChoices(),
                                now: Date().timeIntervalSince1970)
@@ -174,6 +178,7 @@ final class T3ThreadStore {
     /// Called every second.
     func tick(sessions: [String: Session]) {
         if choices == nil { choices = Self.choicesFile.load() }
+        changeChoices { $0.update(needingUser: threadsNeedingUser(in: sessions)) }
         let seen = Dictionary(sessions.values.compactMap { session in
             session.t3Thread.map { ($0, session.status) }
         }, uniquingKeysWith: { first, _ in first })
