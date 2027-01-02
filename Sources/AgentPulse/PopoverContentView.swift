@@ -97,7 +97,9 @@ struct PopoverContentView: View {
         let sessions = store.sessions
         let rows = store.rows
         let labels = store.t3Threads.labels(of: rows)
-        let grouped = groupSessions(rows, labels: labels)
+        let pinned = store.pinnedKeys(in: rows)
+        let focused = store.focusedKey(in: rows)
+        let grouped = groupSessions(rows, labels: labels, pinned: pinned, focused: focused)
         let counts = statusCounts(rows)
         let clearable = clearableRows(rows, sessions: sessions)
 
@@ -140,10 +142,9 @@ struct PopoverContentView: View {
                                     actions: actions,
                                     spinnerIdx: spinnerIdx,
                                     label: labels[key],
-                                    isPinned: store.settings.pinnedSessions.contains(key),
-                                    isChampion: store.settings.championSession == key,
-                                    hasOtherChampion: store.settings.championSession != nil
-                                        && store.settings.championSession != key,
+                                    isPinned: pinned.contains(key),
+                                    isChampion: focused == key,
+                                    hasOtherChampion: focused != nil && focused != key,
                                     tick: tick,
                                     problem: isKeptThread(key) ? session.t3Thread.flatMap(store.t3Threads.problem) : nil,
                                     isEditing: editingSessionId == key,
@@ -152,7 +153,7 @@ struct PopoverContentView: View {
                                         // Trim + cap at 40 chars to prevent runaway input
                                         // (stray keystrokes after the field gets focus-stuck).
                                         let clean = String(newName.trimmingCharacters(in: .whitespaces).prefix(40))
-                                        store.renameSession(key, displayName: clean.isEmpty ? nil : clean)
+                                        store.renameSession(key, thread: session.t3Thread, displayName: clean.isEmpty ? nil : clean)
                                         editingSessionId = nil
                                     },
                                     onCancelEdit: { editingSessionId = nil },
@@ -160,7 +161,7 @@ struct PopoverContentView: View {
                                 )
                                 // Force a fresh view identity when status or champion
                                 // state changes so in-place mutations re-render.
-                                .id("\(key):\(session.status):\(store.settings.championSession == key):\(labels[key]?.rawValue ?? "")")
+                                .id("\(key):\(session.status):\(focused == key):\(labels[key]?.rawValue ?? "")")
                                 Divider().padding(.horizontal, 16).opacity(0.5)
                             }
                         }
@@ -295,12 +296,12 @@ struct PopoverContentView: View {
     // MARK: - Grouping
 
     private func groupSessions(
-        _ sessions: [String: Session], labels: [String: ThreadLabel]
+        _ sessions: [String: Session], labels: [String: ThreadLabel], pinned: [String], focused: String?
     ) -> [(directory: String, items: [(key: String, session: Session)])] {
         let sorted = AgentPulseLib.sortedByPriority(
             sessions.map { $0 },
-            pinnedSessions: store.settings.pinnedSessions,
-            championSession: store.settings.championSession,
+            pinnedSessions: pinned,
+            championSession: focused,
             labels: labels,
             mayGetLabel: store.t3Threads.rowsAwaitingLabel(sessions)
         )
@@ -547,13 +548,7 @@ struct SessionRowView: View {
                 }
             }
 
-            if isKeptThread(key) {
-                Button("Copy Path") {
-                    actions.copyPath(key: key)
-                }
-            } else {
-                sessionMenu
-            }
+            sessionMenu
         }
     }
 
@@ -568,7 +563,6 @@ struct SessionRowView: View {
         }
     }
 
-    /// The menu of a session whose Claude is running.
     @ViewBuilder private var sessionMenu: some View {
         // Inline section, not a Menu submenu: SwiftUI submenus inside a
         // .contextMenu don't reliably expand when hosted in a menubar
@@ -587,11 +581,11 @@ struct SessionRowView: View {
         Divider()
 
         Button(focusMenuLabel) {
-            actions.toggleChampion(key: key)
+            actions.store.setChampion(isChampion ? nil : key, thread: isChampion ? nil : session.t3Thread)
         }
 
-        Button(actions.isPinned(key: key) ? "Unpin" : "Pin") {
-            actions.togglePin(key: key)
+        Button(isPinned ? "Unpin" : "Pin") {
+            actions.store.togglePin(key, thread: session.t3Thread)
         }
 
         Button("Rename") {
@@ -600,18 +594,23 @@ struct SessionRowView: View {
 
         Divider()
 
-        Button("Open New Session") {
-            actions.openNewSession(directory: session.directory ?? session.name)
+        // T3 starts its own sessions and worktrees
+        if session.t3Thread == nil {
+            Button("Open New Session") {
+                actions.openNewSession(directory: session.directory ?? session.name)
+            }
+
+            Button("Create New Worktree") {
+                actions.createWorktree(directory: session.directory ?? session.name)
+            }
+
+            Divider()
         }
 
-        Button("Create New Worktree") {
-            actions.createWorktree(directory: session.directory ?? session.name)
-        }
-
-        Divider()
-
-        Button("Copy Session ID") {
-            actions.copySessionId(key: key)
+        if !isKeptThread(key) {
+            Button("Copy Session ID") {
+                actions.copySessionId(key: key)
+            }
         }
 
         Button("Copy Path") {
@@ -621,7 +620,7 @@ struct SessionRowView: View {
         Divider()
 
         Button("Dismiss") {
-            actions.dismissSession(key: key)
+            actions.store.dismiss(key, thread: session.t3Thread)
         }
     }
 

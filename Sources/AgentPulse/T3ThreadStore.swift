@@ -19,6 +19,9 @@ final class T3ThreadStore {
     /// Which threads are new to the user.
     private var labels = ThreadLabels(since: Date().timeIntervalSince1970)
 
+    /// What the user chose for each thread. Nil until the file could be read.
+    private(set) var choices: ThreadChoices?
+
     @ObservationIgnored private var isReadingActivity = false
     @ObservationIgnored private var nextActivityRead = Date.distantPast
     /// When T3's database could last be read.
@@ -39,6 +42,7 @@ final class T3ThreadStore {
     private static let slowInterval: TimeInterval = 300
     private static let file = "\(Constants.claudeDir)/agentpulse-t3-threads.json"
     private static let labelsFile = "\(Constants.claudeDir)/agentpulse-t3-labels.json"
+    private static let choicesFile = ThreadChoicesFile(path: "\(Constants.claudeDir)/agentpulse-t3-choices.json")
     private static let t3Paths: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return ["\(home)/.t3/bin/t3", "\(home)/.local/bin/t3"]
@@ -55,11 +59,31 @@ final class T3ThreadStore {
         } else {
             save(labels, to: Self.labelsFile)  // so `since` is kept
         }
+        choices = Self.choicesFile.load()
     }
 
     func rows(with sessions: [String: Session]) -> [String: Session] {
-        rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys), askedAt: askedAt)
+        rowsAsChosen(
+            rowsWithT3Threads(sessions: sessions, list: list, outOfDate: Set(problems.keys), askedAt: askedAt),
+            list: list, choices: choices ?? ThreadChoices(), now: Date().timeIntervalSince1970)
     }
+
+    // MARK: - Choices
+
+    /// Changes and saves the user's choices. False if that failed: then
+    /// nothing changes.
+    @discardableResult
+    func changeChoices(_ change: (inout ThreadChoices) -> Void) -> Bool {
+        guard var new = choices else { return false }
+        change(&new)
+        guard new != choices else { return true }
+        guard Self.choicesFile.save(new) else { return false }
+        choices = new
+        return true
+    }
+
+    /// A thread as T3 last described it, if its list has it.
+    func listed(_ thread: String) -> T3Thread? { list.threads.first { $0.threadId == thread } }
 
     // MARK: - Labels
 
@@ -116,6 +140,7 @@ final class T3ThreadStore {
             let distrusted = projectsToDistrust(list.projects.keys, problems: Set(problems.keys),
                                                 askedAt: askedAt, databaseReadAt: databaseReadAt)
             changeLabels { $0.update(list.threads, activity: activity, outOfDate: distrusted, now: $1) }
+            changeChoices { $0.update(list.threads, activity: activity, outOfDate: distrusted) }
             nextActivityRead = Date().addingTimeInterval(3)
             isReadingActivity = false
         }
@@ -143,6 +168,7 @@ final class T3ThreadStore {
 
     /// Called every second.
     func tick(sessions: [String: Session]) {
+        if choices == nil { choices = Self.choicesFile.load() }
         let seen = Dictionary(sessions.values.compactMap { session in
             session.t3Thread.map { ($0, session.status) }
         }, uniquingKeysWith: { first, _ in first })

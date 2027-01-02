@@ -31,13 +31,16 @@ public struct T3Activity: Equatable, Sendable {
     public var lastVisitedAt: TimeInterval?
     /// When the user last switched to the thread.
     public var openedAt: TimeInterval?
+    /// When the newest run started, whether or not it is over.
+    public var startedAt: TimeInterval?
 
     public init(finished: FinishedRun? = nil, isActive: Bool = false,
-                lastVisitedAt: TimeInterval? = nil, openedAt: TimeInterval? = nil) {
+                lastVisitedAt: TimeInterval? = nil, openedAt: TimeInterval? = nil, startedAt: TimeInterval? = nil) {
         self.finished = finished
         self.isActive = isActive
         self.lastVisitedAt = lastVisitedAt
         self.openedAt = openedAt
+        self.startedAt = startedAt
     }
 }
 
@@ -59,7 +62,9 @@ public func readT3Activity(path: String, threads: [String]) -> [String: T3Activi
             EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = thread.thread_id
                     AND status IN ('preparing', 'starting', 'running', 'waiting')),
             json_extract(thread.payload_json, '$.lastVisitedAt'),
-            json_extract(thread.payload_json, '$.opens.openedAt')
+            json_extract(thread.payload_json, '$.opens.openedAt'),
+            (SELECT MAX(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END)
+             FROM orchestration_v2_projection_runs WHERE thread_id = thread.thread_id)
         FROM orchestration_v2_projection_threads AS thread
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
             SELECT run_id FROM orchestration_v2_projection_runs
@@ -85,7 +90,7 @@ public func readT3Activity(path: String, threads: [String]) -> [String: T3Activi
         default: continue
         }
         var activity = T3Activity(isActive: sqlite3_column_int(statement, 3) != 0,
-                                  lastVisitedAt: text(4).flatMap(t3Time))
+                                  lastVisitedAt: text(4).flatMap(t3Time), startedAt: text(6).flatMap(t3Time))
         if let id = text(0), let status = text(1) {
             guard let at = text(2).flatMap(t3Time) else { continue }
             activity.finished = FinishedRun(id: id, status: status, at: at)

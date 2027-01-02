@@ -22,6 +22,15 @@ final class SessionStore {
     /// been stopped. Anything that acts on a session uses `sessions` instead.
     var rows: [String: Session] { t3Threads.rows(with: sessions) }
 
+    /// Keys of the pinned rows and of the focused one.
+    func pinnedKeys(in rows: [String: Session]) -> [String] {
+        pinnedRowKeys(rows, settings: settings, choices: t3Threads.choices ?? ThreadChoices())
+    }
+
+    func focusedKey(in rows: [String: Session]) -> String? {
+        focusedRowKey(rows, settings: settings, choices: t3Threads.choices ?? ThreadChoices())
+    }
+
     weak var delegate: SessionStoreDelegate?
 
     private var dispatchSource: DispatchSourceFileSystemObject?
@@ -63,6 +72,18 @@ final class SessionStore {
             }
             decoded.sessions[key]?.symbol = sym
             needsPersist = true
+        }
+
+        // Pins, focus and names of T3 threads are kept by thread. Saved there
+        // first, so a failure can't lose them.
+        var synced = decoded
+        var changed = false
+        if t3Threads.changeChoices({ changed = $0.sync(with: &synced) }), changed {
+            decoded = synced
+            file.update { current in
+                var choices = t3Threads.choices ?? ThreadChoices()
+                return choices.sync(with: &current)
+            }
         }
 
         // Settings first: they decide whether to notify
@@ -155,8 +176,8 @@ final class SessionStore {
             sessions,
             ttlMinutes: settings.autoClearAfterMinutes,
             now: Date().timeIntervalSince1970,
-            pinnedSessions: settings.pinnedSessions,
-            championSession: settings.championSession
+            pinnedSessions: pinnedKeys(in: sessions),
+            championSession: focusedKey(in: sessions)
         )
         guard !keys.isEmpty else { return }
         removeSessions(keys)
@@ -261,7 +282,23 @@ final class SessionStore {
         }
     }
 
-    func renameSession(_ key: String, displayName: String?) {
+    // MARK: - What the user chose for a row
+
+    // `thread` is the row's T3 thread. It comes from the row itself, because
+    // its session may have ended while the menu was open.
+
+    /// Saves a choice for a T3 thread, or says that it couldn't.
+    private func saveChoice(_ change: (inout ThreadChoices) -> Void) -> Bool {
+        if t3Threads.changeChoices(change) { return true }
+        SessionActions.showError("Couldn't Save Your Change",
+                                 "AgentPulse can't read or write its file agentpulse-t3-choices.json in ~/.claude.")
+        return false
+    }
+
+    func renameSession(_ key: String, thread: String?, displayName: String?) {
+        // If this isn't saved, the old name would come back over the new one
+        if let thread, !saveChoice({ $0.rename(thread, to: displayName) }) { return }
+        guard !isKeptThread(key) else { return }
         sessions[key]?.displayName = displayName
         file.update { data in
             data.sessions[key]?.displayName = displayName
@@ -270,7 +307,11 @@ final class SessionStore {
         SessionHistory.shared.rename(key, to: displayName)
     }
 
-    func togglePin(_ key: String) {
+    func togglePin(_ key: String, thread: String?) {
+        if let thread {
+            _ = saveChoice { $0.togglePin(thread) }
+            return
+        }
         file.update { data in
             if let idx = data.settings.pinnedSessions.firstIndex(of: key) {
                 data.settings.pinnedSessions.remove(at: idx)
@@ -284,12 +325,32 @@ final class SessionStore {
 
     /// Sets the champion session. Only one at a time — a new champion
     /// replaces any previous. Pass `nil` to clear.
-    func setChampion(_ key: String?) {
+    func setChampion(_ key: String?, thread: String?) {
+        if let thread {
+            guard saveChoice({ $0.focus(thread) }) else { return }
+        } else {
+            // If this fails, a Terminal session's focus still wins
+            t3Threads.changeChoices { $0.focus(nil) }
+        }
+        let session = thread == nil ? key : nil
+        guard session != settings.championSession else { return }
         file.update { data in
-            data.settings.championSession = key
-            settings.championSession = key
+            data.settings.championSession = session
+            settings.championSession = session
             return true
         }
+    }
+
+    /// Terminal sessions return with their next event, T3 threads with their
+    /// next run. That can't be noticed for a thread T3's list doesn't have, so
+    /// it is treated like a Terminal session.
+    func dismiss(_ key: String, thread: String?) {
+        if let thread = thread.flatMap(t3Threads.listed) {
+            _ = saveChoice { $0.dismiss(thread, now: Date().timeIntervalSince1970) }
+            return
+        }
+        if let thread, t3Threads.choices?.focused == thread, !saveChoice({ $0.focus(nil) }) { return }
+        removeSessions([key])
     }
 
     // MARK: - File watching

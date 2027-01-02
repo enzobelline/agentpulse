@@ -162,14 +162,15 @@ final class StatusBarController: NSObject, SessionStoreDelegate, NSPopoverDelega
             return
         }
 
+        let pinned = store.pinnedKeys(in: rows)
         let sorted = AgentPulseLib.sortedByPriority(
             all.map { $0 },
-            pinnedSessions: store.settings.pinnedSessions,
-            championSession: store.settings.championSession,
+            pinnedSessions: pinned,
+            championSession: store.focusedKey(in: rows),
             labels: labels,
             mayGetLabel: store.t3Threads.rowsAwaitingLabel(rows)
         )
-        let pinnedSet = Set(store.settings.pinnedSessions)
+        let pinnedSet = Set(pinned)
         let maxVisible = store.settings.maxVisibleSessions
 
         let allPinned = sorted.filter { pinnedSet.contains($0.key) }
