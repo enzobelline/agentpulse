@@ -17,8 +17,8 @@ public final class StatusFileStore {
     /// Whether `lastGood` is newer than the backup.
     private var backupIsStale = false
     /// Whether the status file was started afresh, so the settings it replaces
-    /// may be only in the backup. Cleared once that backup is copied aside.
-    private var backupNeedsCopy = false
+    /// may be only in the backup. Cleared once that backup is set aside.
+    private var backupNeedsKeeping = false
     /// Whether the file last seen had no settings: only the hook leaves them out.
     private var lacksSettings = false
 
@@ -57,7 +57,7 @@ public final class StatusFileStore {
             case .file(let current): file = current
             case .missing:
                 file = StatusFile()
-                backupNeedsCopy = true
+                backupNeedsKeeping = true
             case .unavailable: return false
             }
             return change(&file) ? write(file) : true
@@ -210,26 +210,28 @@ public final class StatusFileStore {
     private func noteFreshStart(_ data: Data) {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let isFresh = root["settings"] == nil || (root["settings"] as? [String: Any])?.isEmpty == true
-        if isFresh, !lacksSettings { backupNeedsCopy = true }
+        if isFresh, !lacksSettings { backupNeedsKeeping = true }
         lacksSettings = isFresh
     }
 
-    /// Copies the backup aside if it holds choices the user made. False if it
-    /// does, or might, but couldn't be copied.
+    /// Sets the backup aside unless it holds no choices by the user. Renames
+    /// it, which works even if the disk is full or it can't be read. False if
+    /// that failed.
     private func keepOldBackup() -> Bool {
-        let found: StatusFile?
-        do { found = try readBackup() } catch { return false }
-        guard let backup = found else { return true }
-        var defaults = Settings()
-        defaults.firstRunComplete = backup.settings.firstRunComplete
-        guard backup.settings != defaults || backup.sessions.values.contains(where: { $0.displayName != nil }) else { return true }
-        return setAside(backupPath, .beforeReset, now: now())
+        guard FileManager.default.fileExists(atPath: backupPath) else { return true }
+        if let backup = try? readBackup() {
+            var defaults = Settings()
+            defaults.firstRunComplete = backup.settings.firstRunComplete
+            let hasNames = backup.sessions.values.contains { $0.displayName != nil }
+            if backup.settings == defaults, !hasNames { return true }
+        }
+        return setAside(backupPath, .beforeReset, now: now()) { rename(self.backupPath, $0) == 0 }
     }
 
     private func backUp(_ file: StatusFile) {
-        if backupNeedsCopy {
+        if backupNeedsKeeping {
             guard keepOldBackup() else { return }
-            backupNeedsCopy = false
+            backupNeedsKeeping = false
         }
         guard let data = try? JSONEncoder().encode(file), replacePrivately(backupPath, with: data) else { return }
         lastBackup = (file, now())

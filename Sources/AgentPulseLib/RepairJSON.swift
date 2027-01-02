@@ -62,15 +62,16 @@ func copies(of path: String, _ reason: CopyReason) -> [String] {
         .map { "\(folder)/\($0)" }
 }
 
-/// Copies a file aside before it is replaced. Skips an identical copy and
-/// keeps only the newest three. False if it couldn't be copied. Tests pass
-/// their own `write` to fill the disk.
-func setAside(_ path: String, _ reason: CopyReason, now: Date,
-              write: (Data, String) -> Bool = { writePrivately($0, to: $1) }) -> Bool {
+/// Keeps a file about to be replaced. Skips an identical copy and keeps only
+/// the newest three. False if that failed. `place` puts the file at the name
+/// it is given; by default it copies it there.
+func setAside(_ path: String, _ reason: CopyReason, now: Date, place: ((String) -> Bool)? = nil) -> Bool {
     let files = FileManager.default
     let old = copies(of: path, reason)
     if old.contains(where: { files.contentsEqual(atPath: path, andPath: $0) }) { return true }
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+    let place = place ?? { copy in
+        (try? Data(contentsOf: URL(fileURLWithPath: path))).map { writePrivately($0, to: copy) } ?? false
+    }
     let first = "\(path).\(reason.rawValue)-\(Int(now.timeIntervalSince1970))"
     var copy = first
     var n = 1
@@ -78,7 +79,7 @@ func setAside(_ path: String, _ reason: CopyReason, now: Date,
         copy = "\(first)-\(n)"
         n += 1
     }
-    guard write(data, copy) else {
+    guard place(copy) else {
         try? files.removeItem(atPath: copy)  // a partial copy, if the disk is full
         return false
     }

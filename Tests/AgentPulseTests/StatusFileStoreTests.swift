@@ -386,6 +386,25 @@ struct StatusFileStoreTests {
         #expect(backup.settings.waitingSound == "Pop")
     }
 
+    @Test("A backup that can't be read is kept too, and outlives a restart", arguments: [nil, "{\"settings\":{\"waiting_sound\":7"])
+    func unreadableBackupIsKept(damage: String?) throws {
+        let fixture = try Fixture(Self.json())
+        _ = fixture.store().load()
+        if let damage { try Data(damage.utf8).write(to: fixture.backup) }
+        let old = try Data(contentsOf: fixture.backup)
+        try FileManager.default.removeItem(at: fixture.url)
+        // Nil: it holds good settings, but can't be opened for now
+        if damage == nil { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.backup.path) }
+        for _ in 0..<2 {
+            #expect(pinB(fixture.store()))
+            fixture.time += 100
+        }
+        let kept = try FileManager.default.contentsOfDirectory(atPath: fixture.folder.path).filter { $0.contains(".before-reset-") }
+        let path = fixture.folder.path + "/" + (try #require(kept.first))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        #expect(FileManager.default.contents(atPath: path) == old)
+    }
+
     // MARK: Privacy
 
     @Test("Other accounts can't read the status file, its backup or its copies")
@@ -415,8 +434,8 @@ struct StatusFileStoreTests {
     @Test("A partial copy is removed when the disk is full")
     func partialCopy() throws {
         let fixture = try Fixture("{\"sess")
-        let copied = setAside(fixture.url.path, .damaged, now: fixture.time) { data, path in
-            _ = writePrivately(data.prefix(3), to: path)
+        let copied = setAside(fixture.url.path, .damaged, now: fixture.time) { copy in
+            _ = writePrivately(Data("{".utf8), to: copy)
             return false
         }
         #expect(!copied)

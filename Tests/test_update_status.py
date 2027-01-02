@@ -309,7 +309,7 @@ class HistoryTests(HookTestCase):
                 self.run_session([self.GOOD_LINE, json.dumps(item).encode(), b"\xff\xfe"])
                 self.assertGreater(self.history()[0]["final_cost"], 0)
                 self.assertEqual(self.fire("PreToolUse", "Bash", "ls"), "running")
-                self.assertNotIn("NaN", json.dumps(self.session()))
+                json.dumps([self.session(), self.history()], allow_nan=False)  # raises for NaN and Infinity
                 self.assertIsNotNone(self.session()["context_pct"])
 
     def history(self):
