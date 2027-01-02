@@ -12,6 +12,8 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
         var run: String?
         /// Whether that run has been seen to be about to start.
         var isPending: Bool?
+        /// Whether the thread needed the user back then, and still does.
+        var neededUser: Bool?
     }
 
     struct Choice: Codable, Equatable, Sendable {
@@ -61,10 +63,12 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
         threads[thread, default: Choice()].name = name ?? ""
     }
 
-    /// Hides a thread until its next run. It keeps its pin and name.
-    public mutating func dismiss(_ thread: T3Thread, now: TimeInterval) {
+    /// Hides a thread until its next run, or until it needs the user again. It
+    /// keeps its pin and name.
+    public mutating func dismiss(_ thread: T3Thread, needsUser: Bool, now: TimeInterval) {
         threads[thread.threadId, default: Choice()].dismissed = Dismissal(
-            at: now, run: thread.latestRunId, isPending: thread.isAboutToRun ? true : nil)
+            at: now, run: thread.latestRunId, isPending: thread.isAboutToRun ? true : nil,
+            neededUser: needsUser ? true : nil)
         if focused == thread.threadId { focused = nil }
     }
 
@@ -88,6 +92,19 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
                 } else if run != dismissed.run || dismissed.isPending == true {
                     threads[thread.threadId]?.dismissed = nil
                 }
+            }
+        }
+    }
+
+    /// Ends dismissals of threads that have come to need the user since. One that
+    /// already did stays hidden for that question, not for the next.
+    public mutating func update(needingUser: Set<String>) {
+        for (id, choice) in threads {
+            guard let dismissed = choice.dismissed else { continue }
+            if !needingUser.contains(id) {
+                threads[id]?.dismissed?.neededUser = nil
+            } else if dismissed.neededUser != true {
+                threads[id]?.dismissed = nil
             }
         }
     }
@@ -128,6 +145,13 @@ public struct ThreadChoices: Codable, Equatable, Sendable {
 }
 
 // MARK: - Rows
+
+/// Threads that need the user, by what the hook or T3 says: either can be the
+/// first to know. T3's list doesn't count for projects in `outOfDate`.
+public func threadsNeedingUser(sessions: [String: Session], list: T3ThreadList, outOfDate: Set<String>) -> Set<String> {
+    Set(sessions.values.filter { $0.status == "waiting" }.compactMap(\.t3Thread))
+        .union(list.threads.filter { $0.waitingForInput && !outOfDate.contains($0.projectId) }.map(\.threadId))
+}
 
 /// Whether the user doesn't want to see or hear about a thread for now: it is
 /// dismissed, or it is snoozed and doesn't need them. `status` is its row's.
